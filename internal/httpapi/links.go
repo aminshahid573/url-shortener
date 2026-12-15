@@ -46,6 +46,7 @@ type StatsReader interface {
 
 type linkHandler struct {
 	links       LinkService
+	limits      *limitGate
 	clicks      ClickRecorder
 	statsReader StatsReader
 	baseURL     string
@@ -218,32 +219,39 @@ func (h *linkHandler) getStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *linkHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
+// classify maps an error to an HTTP status and response body. ok is false
+// for unexpected errors, which the caller should log.
+func classify(err error) (status int, detail errorDetail, ok bool) {
 	var (
 		reqErr *requestError
 		valErr *shortener.ValidationError
 	)
 	switch {
 	case errors.As(err, &reqErr):
-		writeError(w, reqErr.status, "bad_request", reqErr.message)
+		return reqErr.status, errorDetail{Code: "bad_request", Message: reqErr.message}, true
 	case errors.As(err, &valErr):
-		writeJSON(w, http.StatusUnprocessableEntity, errorBody{Error: errorDetail{
-			Code:    "validation_failed",
-			Message: valErr.Message,
-			Field:   valErr.Field,
-		}})
+		return http.StatusUnprocessableEntity, errorDetail{Code: "validation_failed", Message: valErr.Message, Field: valErr.Field}, true
 	case errors.Is(err, shortener.ErrInvalidCursor):
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid cursor")
+		return http.StatusBadRequest, errorDetail{Code: "bad_request", Message: "invalid cursor"}, true
 	case errors.Is(err, shortener.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "link not found")
+		return http.StatusNotFound, errorDetail{Code: "not_found", Message: "link not found"}, true
 	case errors.Is(err, shortener.ErrExpired):
-		writeError(w, http.StatusGone, "expired", "link has expired")
+		return http.StatusGone, errorDetail{Code: "expired", Message: "link has expired"}, true
 	case errors.Is(err, shortener.ErrCodeTaken):
-		writeError(w, http.StatusConflict, "alias_taken", "alias is already in use")
-	case errors.Is(err, context.Canceled):
-		// The client went away; nothing useful can be written.
+		return http.StatusConflict, errorDetail{Code: "alias_taken", Message: "alias is already in use"}, true
 	default:
-		h.logger.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "err", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "internal server error")
+		return http.StatusInternalServerError, errorDetail{Code: "internal_error", Message: "internal server error"}, false
 	}
+}
+
+func (h *linkHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) {
+		// The client went away; nothing useful can be written.
+		return
+	}
+	status, detail, ok := classify(err)
+	if !ok {
+		h.logger.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	}
+	writeJSON(w, status, errorBody{Error: detail})
 }

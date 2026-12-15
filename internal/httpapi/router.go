@@ -62,10 +62,12 @@ func NewRouter(opts Options) http.Handler {
 
 	var createMW []middleware
 	if opts.CreateLimiter != nil {
-		createMW = append(createMW, rateLimit(opts.CreateLimiter, clientIP{trusted: opts.TrustedProxies}, logger))
+		links.limits = &limitGate{limiter: opts.CreateLimiter, ips: clientIP{trusted: opts.TrustedProxies}, logger: logger}
+		createMW = append(createMW, links.limits.middleware)
 	}
 
 	mux.Handle("POST /api/v1/links", api(links.create, createMW...))
+	mux.Handle("POST /api/v1/links/batch", api(links.createBatch))
 	mux.Handle("GET /api/v1/links", api(links.list))
 	mux.Handle("GET /api/v1/links/{code}", api(links.get))
 	mux.Handle("PATCH /api/v1/links/{code}", api(links.update))

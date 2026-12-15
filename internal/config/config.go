@@ -97,7 +97,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		},
 		RateLimit: RateLimit{
 			Enabled:        p.bool("RATE_LIMIT_ENABLED", true),
-			Requests:       p.int("RATE_LIMIT_REQUESTS", 30),
+			Requests:       p.int("RATE_LIMIT_REQUESTS", 100),
 			Window:         p.duration("RATE_LIMIT_WINDOW", time.Minute),
 			TrustedProxies: p.prefixes("TRUSTED_PROXIES"),
 		},

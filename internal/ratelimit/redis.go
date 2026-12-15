@@ -12,11 +12,13 @@ import (
 // arrival time (TAT) is stored per key, in microseconds. The clock comes from
 // Redis itself so that every replica agrees on the time.
 //
+// ARGV: interval_us, burst, cost.
 // Returns {allowed, remaining, retry_after_us, reset_after_us}.
 var gcraScript = redis.NewScript(`
 local key      = KEYS[1]
 local interval = tonumber(ARGV[1])
 local burst    = tonumber(ARGV[2])
+local cost     = tonumber(ARGV[3])
 
 local t   = redis.call('TIME')
 local now = tonumber(t[1]) * 1000000 + tonumber(t[2])
@@ -26,7 +28,7 @@ if not tat or tat < now then
   tat = now
 end
 
-local new_tat  = tat + interval
+local new_tat  = tat + interval * cost
 local allow_at = new_tat - burst * interval
 
 if now < allow_at then
@@ -60,8 +62,14 @@ func NewRedis(rdb redis.Scripter, limit int, window time.Duration, prefix string
 	return &Redis{rdb: rdb, limit: limit, interval: interval, prefix: prefix}, nil
 }
 
-func (r *Redis) Allow(ctx context.Context, key string) (Decision, error) {
-	res, err := gcraScript.Run(ctx, r.rdb, []string{r.prefix + key}, r.interval, r.limit).Int64Slice()
+func (r *Redis) Allow(ctx context.Context, key string, cost int) (Decision, error) {
+	if cost < 1 {
+		return Decision{}, fmt.Errorf("cost must be positive, got %d", cost)
+	}
+	if cost > r.limit {
+		return Decision{Limit: r.limit, RetryAfter: -1}, nil
+	}
+	res, err := gcraScript.Run(ctx, r.rdb, []string{r.prefix + key}, r.interval, r.limit, cost).Int64Slice()
 	if err != nil {
 		return Decision{}, fmt.Errorf("rate limit script: %w", err)
 	}

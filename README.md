@@ -11,6 +11,7 @@ A URL shortening service written in Go, backed by PostgreSQL.
 - Optional expiry; expired links return `410 Gone`
 - Listing with keyset (cursor) pagination, so page 1,000 costs the same as page 1
 - Partial updates with `PATCH`, invalidating the cache on every change
+- Bulk creation of up to 100 links, processed concurrently with a per-item status; the batch is charged against the rate limit per item
 - URL validation: http/https only, no embedded credentials, no private or loopback hosts, no links back to the service itself
 
 **Storage and performance**
@@ -132,6 +133,7 @@ A key can only read, delete and view stats for the links it created. Requests fo
 | Method | Path | Description |
 | --- | --- | --- |
 | `POST` | `/api/v1/links` | Create a short link |
+| `POST` | `/api/v1/links/batch` | Create up to 100 links in one request |
 | `GET` | `/api/v1/links?limit=20&cursor=...` | List your links, newest first |
 | `GET` | `/api/v1/links/{code}` | Get link details |
 | `PATCH` | `/api/v1/links/{code}` | Change the URL or expiry (`"expires_at": null` removes it) |
@@ -146,6 +148,15 @@ curl -X POST localhost:8080/api/v1/links \
 ```
 
 `alias` and `expires_at` are optional. Without an alias a random 7 character code is generated.
+
+A batch returns `200` with a result for every item, in order:
+
+```json
+{"created": 1, "failed": 1, "results": [
+  {"index": 0, "status": 201, "link": {"code": "aB3xY9k", "...": "..."}},
+  {"index": 1, "status": 409, "error": {"code": "alias_taken", "message": "alias is already in use"}}
+]}
+```
 
 Errors share one shape:
 
@@ -180,7 +191,7 @@ Redirects use `302 Found` with `Cache-Control: no-store`, so every visit is coun
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `LOG_FORMAT` | `json` | `json` or `text` |
 | `RATE_LIMIT_ENABLED` | `true` | Limit link creation per client IP |
-| `RATE_LIMIT_REQUESTS` | `30` | Requests allowed per window |
+| `RATE_LIMIT_REQUESTS` | `100` | Links that may be created per window (a batch counts each item) |
 | `RATE_LIMIT_WINDOW` | `1m` | Window over which the quota refills |
 | `TRUSTED_PROXIES` | | Comma separated CIDRs or IPs whose `X-Forwarded-For` is trusted |
 | `ANALYTICS_BUFFER_SIZE` | `10000` | Clicks held in memory before new ones are dropped |

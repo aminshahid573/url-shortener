@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -11,43 +12,58 @@ import (
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 )
 
-// rateLimit rejects requests from clients that exceed the limiter's quota.
-// Authenticated requests are limited per API key, others per client IP.
-// If the limiter itself fails the request is let through, so a broken
-// limiter backend does not take the API down with it.
-func rateLimit(limiter ratelimit.Limiter, ips clientIP, logger *slog.Logger) middleware {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var key string
-			if k, ok := auth.FromContext(r.Context()); ok {
-				key = "key:" + k.ID
-			} else if ip := ips.resolve(r); ip.IsValid() {
-				key = "ip:" + ip.String()
-			} else {
-				next.ServeHTTP(w, r)
-				return
-			}
+// limitGate charges requests against a rate limit. Authenticated requests
+// are limited per API key, others per client IP. If the limiter itself fails
+// the request is let through, so a broken limiter backend does not take the
+// API down with it.
+type limitGate struct {
+	limiter ratelimit.Limiter
+	ips     clientIP
+	logger  *slog.Logger
+}
 
-			d, err := limiter.Allow(r.Context(), key)
-			if err != nil {
-				logger.WarnContext(r.Context(), "rate limiter unavailable", "err", err)
-				next.ServeHTTP(w, r)
-				return
-			}
-
-			h := w.Header()
-			h.Set("RateLimit-Limit", strconv.Itoa(d.Limit))
-			h.Set("RateLimit-Remaining", strconv.Itoa(d.Remaining))
-			h.Set("RateLimit-Reset", seconds(d.Reset))
-
-			if !d.Allowed {
-				h.Set("Retry-After", seconds(d.RetryAfter))
-				writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests, slow down")
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
+// admit spends cost units of the caller's quota. When the quota is exhausted
+// it writes a 429 response and returns false.
+func (g *limitGate) admit(w http.ResponseWriter, r *http.Request, cost int) bool {
+	var key string
+	if k, ok := auth.FromContext(r.Context()); ok {
+		key = "key:" + k.ID
+	} else if ip := g.ips.resolve(r); ip.IsValid() {
+		key = "ip:" + ip.String()
+	} else {
+		return true
 	}
+
+	d, err := g.limiter.Allow(r.Context(), key, cost)
+	if err != nil {
+		g.logger.WarnContext(r.Context(), "rate limiter unavailable", "err", err)
+		return true
+	}
+
+	h := w.Header()
+	h.Set("RateLimit-Limit", strconv.Itoa(d.Limit))
+	h.Set("RateLimit-Remaining", strconv.Itoa(d.Remaining))
+	h.Set("RateLimit-Reset", seconds(d.Reset))
+
+	switch {
+	case d.Allowed:
+		return true
+	case d.RetryAfter < 0:
+		writeError(w, http.StatusTooManyRequests, "rate_limited",
+			fmt.Sprintf("request needs %d units but the limit is %d per window", cost, d.Limit))
+	default:
+		h.Set("Retry-After", seconds(d.RetryAfter))
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests, slow down")
+	}
+	return false
+}
+
+func (g *limitGate) middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if g.admit(w, r, 1) {
+			next.ServeHTTP(w, r)
+		}
+	})
 }
 
 func seconds(d time.Duration) string {

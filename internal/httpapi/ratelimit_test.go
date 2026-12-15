@@ -19,7 +19,7 @@ type stubLimiter struct {
 	keys     []string
 }
 
-func (s *stubLimiter) Allow(_ context.Context, key string) (ratelimit.Decision, error) {
+func (s *stubLimiter) Allow(_ context.Context, key string, _ int) (ratelimit.Decision, error) {
 	s.keys = append(s.keys, key)
 	return s.decision, s.err
 }
@@ -32,7 +32,7 @@ func runRateLimit(t *testing.T, l ratelimit.Limiter) (*httptest.ResponseRecorder
 		w.WriteHeader(http.StatusOK)
 	})
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := rateLimit(l, clientIP{}, logger)(next)
+	h := (&limitGate{limiter: l, logger: logger}).middleware(next)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/links", nil)
 	req.RemoteAddr = "203.0.113.9:1234"

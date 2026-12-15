@@ -41,7 +41,7 @@ func TestBurstThenDeny(t *testing.T) {
 	ctx := context.Background()
 
 	for i := range 3 {
-		d, _ := m.Allow(ctx, "ip")
+		d, _ := m.Allow(ctx, "ip", 1)
 		if !d.Allowed {
 			t.Fatalf("request %d denied", i+1)
 		}
@@ -50,7 +50,7 @@ func TestBurstThenDeny(t *testing.T) {
 		}
 	}
 
-	d, _ := m.Allow(ctx, "ip")
+	d, _ := m.Allow(ctx, "ip", 1)
 	if d.Allowed {
 		t.Fatal("4th request should be denied")
 	}
@@ -66,22 +66,22 @@ func TestRefill(t *testing.T) {
 	m, clock := newTestLimiter(t, 2, 10*time.Second)
 	ctx := context.Background()
 
-	_, _ = m.Allow(ctx, "ip")
-	_, _ = m.Allow(ctx, "ip")
-	if d, _ := m.Allow(ctx, "ip"); d.Allowed {
+	_, _ = m.Allow(ctx, "ip", 1)
+	_, _ = m.Allow(ctx, "ip", 1)
+	if d, _ := m.Allow(ctx, "ip", 1); d.Allowed {
 		t.Fatal("expected deny when empty")
 	}
 
 	clock.Advance(5 * time.Second)
-	if d, _ := m.Allow(ctx, "ip"); !d.Allowed {
+	if d, _ := m.Allow(ctx, "ip", 1); !d.Allowed {
 		t.Fatal("expected one token after half the window")
 	}
-	if d, _ := m.Allow(ctx, "ip"); d.Allowed {
+	if d, _ := m.Allow(ctx, "ip", 1); d.Allowed {
 		t.Fatal("expected deny again")
 	}
 
 	clock.Advance(time.Hour)
-	d, _ := m.Allow(ctx, "ip")
+	d, _ := m.Allow(ctx, "ip", 1)
 	if !d.Allowed || d.Remaining != 1 {
 		t.Fatalf("after long idle: %+v, tokens should cap at limit", d)
 	}
@@ -91,13 +91,13 @@ func TestKeysAreIndependent(t *testing.T) {
 	m, _ := newTestLimiter(t, 1, time.Minute)
 	ctx := context.Background()
 
-	if d, _ := m.Allow(ctx, "a"); !d.Allowed {
+	if d, _ := m.Allow(ctx, "a", 1); !d.Allowed {
 		t.Fatal("a denied")
 	}
-	if d, _ := m.Allow(ctx, "b"); !d.Allowed {
+	if d, _ := m.Allow(ctx, "b", 1); !d.Allowed {
 		t.Fatal("b denied")
 	}
-	if d, _ := m.Allow(ctx, "a"); d.Allowed {
+	if d, _ := m.Allow(ctx, "a", 1); d.Allowed {
 		t.Fatal("a should be limited")
 	}
 }
@@ -106,9 +106,9 @@ func TestSweepRemovesIdleBuckets(t *testing.T) {
 	m, clock := newTestLimiter(t, 1, time.Minute)
 	ctx := context.Background()
 
-	_, _ = m.Allow(ctx, "old")
+	_, _ = m.Allow(ctx, "old", 1)
 	clock.Advance(2 * time.Minute)
-	_, _ = m.Allow(ctx, "new")
+	_, _ = m.Allow(ctx, "new", 1)
 
 	m.sweep()
 	if got := m.size(); got != 1 {
@@ -129,7 +129,7 @@ func TestConcurrentAllow(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if d, _ := m.Allow(ctx, "ip"); d.Allowed {
+			if d, _ := m.Allow(ctx, "ip", 1); d.Allowed {
 				mu.Lock()
 				allowed++
 				mu.Unlock()
@@ -165,7 +165,7 @@ func BenchmarkMemoryAllow(b *testing.B) {
 		i := 0
 		for pb.Next() {
 			i++
-			_, _ = m.Allow(ctx, keys[i%len(keys)])
+			_, _ = m.Allow(ctx, keys[i%len(keys)], 1)
 		}
 	})
 }
@@ -177,3 +177,26 @@ var keys = func() []string {
 	}
 	return out
 }()
+
+func TestCost(t *testing.T) {
+	m, clock := newTestLimiter(t, 10, 10*time.Second)
+	ctx := context.Background()
+
+	if d, _ := m.Allow(ctx, "ip", 7); !d.Allowed || d.Remaining != 3 {
+		t.Fatalf("cost 7: %+v", d)
+	}
+	d, _ := m.Allow(ctx, "ip", 5)
+	if d.Allowed || d.RetryAfter != 2*time.Second {
+		t.Fatalf("cost 5 with 3 left: %+v, want deny with 2s wait", d)
+	}
+	clock.Advance(2 * time.Second)
+	if d, _ := m.Allow(ctx, "ip", 5); !d.Allowed {
+		t.Fatalf("cost 5 after refill: %+v", d)
+	}
+	if d, _ := m.Allow(ctx, "other", 11); d.Allowed || d.RetryAfter >= 0 {
+		t.Fatalf("cost above limit: %+v, want deny with negative RetryAfter", d)
+	}
+	if _, err := m.Allow(ctx, "ip", 0); err == nil {
+		t.Fatal("cost 0 should be rejected")
+	}
+}

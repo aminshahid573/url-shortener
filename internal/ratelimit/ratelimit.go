@@ -13,15 +13,18 @@ type Decision struct {
 	Allowed   bool
 	Limit     int
 	Remaining int
-	// RetryAfter is how long the caller should wait before the next request is allowed.
-	// It is zero when the request was allowed.
+	// RetryAfter is how long the caller should wait before the request would
+	// be allowed. It is zero when the request was allowed, and negative when
+	// the cost is larger than the whole quota, so waiting will not help.
 	RetryAfter time.Duration
 	// Reset is how long until the bucket is full again.
 	Reset time.Duration
 }
 
+// Limiter decides whether key may spend cost units of its quota now. Most
+// requests cost 1; a batch request costs one unit per item.
 type Limiter interface {
-	Allow(ctx context.Context, key string) (Decision, error)
+	Allow(ctx context.Context, key string, cost int) (Decision, error)
 }
 
 type bucket struct {
@@ -70,7 +73,10 @@ func newMemory(limit int, window time.Duration, now func() time.Time, sweepEvery
 	return m, nil
 }
 
-func (m *Memory) Allow(_ context.Context, key string) (Decision, error) {
+func (m *Memory) Allow(_ context.Context, key string, cost int) (Decision, error) {
+	if cost < 1 {
+		return Decision{}, fmt.Errorf("cost must be positive, got %d", cost)
+	}
 	now := m.now()
 
 	m.mu.Lock()
@@ -89,11 +95,16 @@ func (m *Memory) Allow(_ context.Context, key string) (Decision, error) {
 	b.lastSeen = now
 
 	d := Decision{Limit: m.limit}
-	if b.tokens >= 1 {
-		b.tokens--
+	need := float64(cost)
+	switch {
+	case cost > m.limit:
+		// Can never succeed, however long the caller waits.
+		d.RetryAfter = -1
+	case b.tokens >= need:
+		b.tokens -= need
 		d.Allowed = true
-	} else {
-		d.RetryAfter = m.secondsToDuration((1 - b.tokens) / m.rate)
+	default:
+		d.RetryAfter = m.secondsToDuration((need - b.tokens) / m.rate)
 	}
 	d.Remaining = int(math.Floor(b.tokens))
 	d.Reset = m.secondsToDuration((float64(m.limit) - b.tokens) / m.rate)

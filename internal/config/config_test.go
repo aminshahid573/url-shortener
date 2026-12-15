@@ -31,7 +31,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.IsProduction() {
 		t.Error("default env should not be production")
 	}
-	if !cfg.RateLimit.Enabled || cfg.RateLimit.Requests != 30 || cfg.RateLimit.Window != time.Minute {
+	if !cfg.RateLimit.Enabled || cfg.RateLimit.Requests != 100 || cfg.RateLimit.Window != time.Minute {
 		t.Errorf("RateLimit = %+v", cfg.RateLimit)
 	}
 }

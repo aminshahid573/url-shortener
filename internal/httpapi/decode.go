@@ -9,7 +9,10 @@ import (
 	"net/http"
 )
 
-const maxBodyBytes = 16 << 10
+const (
+	maxBodyBytes      = 16 << 10
+	maxBatchBodyBytes = 512 << 10
+)
 
 type requestError struct {
 	status  int
@@ -18,8 +21,12 @@ type requestError struct {
 
 func (e *requestError) Error() string { return e.message }
 
-// decodeJSON reads exactly one JSON object from the request body into dst.
+// decodeJSON reads exactly one JSON object of at most maxBodyBytes into dst.
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSONLimit(w, r, dst, maxBodyBytes)
+}
+
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		mediaType, _, err := mime.ParseMediaType(ct)
 		if err != nil || mediaType != "application/json" {
@@ -27,7 +34,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 		}
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 

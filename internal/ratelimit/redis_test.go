@@ -53,7 +53,7 @@ func TestRedisBurstThenDeny(t *testing.T) {
 	ctx := context.Background()
 
 	for i := range 3 {
-		d, err := l.Allow(ctx, "ip")
+		d, err := l.Allow(ctx, "ip", 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +62,7 @@ func TestRedisBurstThenDeny(t *testing.T) {
 		}
 	}
 
-	d, err := l.Allow(ctx, "ip")
+	d, err := l.Allow(ctx, "ip", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestRedisBurstThenDeny(t *testing.T) {
 		t.Errorf("Reset = %v, want close to 1m", d.Reset)
 	}
 
-	other, err := l.Allow(ctx, "other-ip")
+	other, err := l.Allow(ctx, "other-ip", 1)
 	if err != nil || !other.Allowed {
 		t.Fatalf("other key: %+v, %v", other, err)
 	}
@@ -87,14 +87,14 @@ func TestRedisRefills(t *testing.T) {
 	ctx := context.Background()
 
 	for range 2 {
-		_, _ = l.Allow(ctx, "ip")
+		_, _ = l.Allow(ctx, "ip", 1)
 	}
-	if d, _ := l.Allow(ctx, "ip"); d.Allowed {
+	if d, _ := l.Allow(ctx, "ip", 1); d.Allowed {
 		t.Fatal("expected deny when empty")
 	}
 
 	time.Sleep(120 * time.Millisecond)
-	if d, err := l.Allow(ctx, "ip"); err != nil || !d.Allowed {
+	if d, err := l.Allow(ctx, "ip", 1); err != nil || !d.Allowed {
 		t.Fatalf("expected a token after one interval: %+v, %v", d, err)
 	}
 }
@@ -111,7 +111,7 @@ func TestRedisSharedAcrossInstances(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			d, err := limiters[i%len(limiters)].Allow(ctx, "ip")
+			d, err := limiters[i%len(limiters)].Allow(ctx, "ip", 1)
 			if err != nil {
 				t.Error(err)
 				return
@@ -134,5 +134,23 @@ func TestNewRedisValidation(t *testing.T) {
 	}
 	if _, err := NewRedis(nil, 10, time.Microsecond, ""); err == nil {
 		t.Error("expected error for a window shorter than the limit")
+	}
+}
+
+func TestRedisCost(t *testing.T) {
+	l := newRedisLimiters(t, 1, 10, time.Minute)[0]
+	ctx := context.Background()
+
+	if d, err := l.Allow(ctx, "ip", 7); err != nil || !d.Allowed || d.Remaining != 3 {
+		t.Fatalf("cost 7: %+v, %v", d, err)
+	}
+	if d, _ := l.Allow(ctx, "ip", 5); d.Allowed || d.RetryAfter <= 0 {
+		t.Fatalf("cost 5 with 3 left: %+v", d)
+	}
+	if d, _ := l.Allow(ctx, "ip", 3); !d.Allowed || d.Remaining != 0 {
+		t.Fatalf("cost 3 with 3 left: %+v", d)
+	}
+	if d, _ := l.Allow(ctx, "other", 11); d.Allowed || d.RetryAfter >= 0 {
+		t.Fatalf("cost above limit: %+v", d)
 	}
 }
