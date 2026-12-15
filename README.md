@@ -143,6 +143,18 @@ make test
 
 CI runs them against PostgreSQL and Redis service containers on the minimum supported Go version and on the latest stable release.
 
+## Supply chain
+
+- Every push runs `govulncheck`, golangci-lint, fuzzing, the OpenAPI linter and Kubernetes schema validation, builds the image and scans it with Trivy
+- Dependabot keeps Go modules, GitHub Actions and the base image up to date
+- Pushing a `v*` tag builds release binaries with GoReleaser and a multi-arch (amd64, arm64) image on GHCR, cross-compiled rather than emulated. The image ships with an SBOM and build provenance, and is signed with Sigstore cosign using the workflow's identity, so anyone can verify where it came from:
+
+```sh
+cosign verify ghcr.io/aminshahid573/url-shortener:1.0.0 \
+  --certificate-identity-regexp 'https://github.com/aminshahid573/url-shortener/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 ## Authentication
 
 When `AUTH_ENABLED=true` (the default in production) every `/api/v1` request needs an API key. Keys are managed with `keyctl`, which talks to the same database:
