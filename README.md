@@ -1,6 +1,32 @@
 # url-shortener
 
-A URL shortening service written in Go.
+[![CI](https://github.com/aminshahid573/url-shortener/actions/workflows/ci.yml/badge.svg)](https://github.com/aminshahid573/url-shortener/actions/workflows/ci.yml)
+
+A URL shortening service written in Go, using only the standard library so far.
+
+## Features
+
+- Random base62 codes from `crypto/rand`, or custom aliases
+- Optional link expiry (`410 Gone` once expired)
+- URL validation: http/https only, no embedded credentials, no private or loopback hosts, no links back to the service itself
+- Click analytics recorded off the request path in batches, with daily counts and top referrers
+- Per-IP rate limiting on link creation, with `RateLimit-*` and `Retry-After` headers
+- `X-Forwarded-For` is only trusted from configured proxies
+- Structured JSON logs with request IDs, panic recovery, security headers
+- Graceful shutdown that drains in-flight requests and flushes pending clicks
+
+## Project layout
+
+```
+cmd/server            entry point and wiring
+internal/config       environment configuration
+internal/shortener    domain model, validation, link service
+internal/analytics    click recorder and statistics
+internal/ratelimit    token bucket limiter
+internal/httpapi      routes, handlers, middleware
+internal/logx         request-scoped logging
+internal/storage      storage implementations
+```
 
 ## Running locally
 
@@ -10,8 +36,20 @@ make run
 
 The server listens on `:8080` by default.
 
-- `GET /healthz` liveness probe
-- `GET /readyz` readiness probe
+With Docker:
+
+```sh
+docker build -t url-shortener .
+docker run --rm -p 8080:8080 url-shortener
+```
+
+## Development
+
+```sh
+make test    # tests with the race detector
+make lint    # golangci-lint
+make cover   # coverage summary
+```
 
 ## API
 
@@ -30,6 +68,16 @@ curl -X POST localhost:8080/api/v1/links \
 ```
 
 `alias` and `expires_at` are optional. Without an alias a random 7 character code is generated.
+
+Errors share one shape:
+
+```json
+{"error": {"code": "validation_failed", "message": "must use http or https", "field": "url"}}
+```
+
+Redirects use `302 Found` with `Cache-Control: no-store`, so every visit is counted and deleted or expired links stop working right away.
+
+`GET /healthz` and `GET /readyz` are available for liveness and readiness probes.
 
 ## Configuration
 

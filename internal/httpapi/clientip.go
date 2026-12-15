@@ -9,7 +9,7 @@ import (
 
 // clientIP finds the address of the client that sent a request.
 //
-// X-Forwarded-For is only honoured when the direct peer is a trusted proxy.
+// X-Forwarded-For is only honored when the direct peer is a trusted proxy.
 // The header is then read right to left and the first address that is not a
 // trusted proxy is used, so a client cannot spoof its address by sending the
 // header itself.

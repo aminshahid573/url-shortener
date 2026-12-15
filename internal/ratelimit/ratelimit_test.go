@@ -65,8 +65,8 @@ func TestRefill(t *testing.T) {
 	m, clock := newTestLimiter(t, 2, 10*time.Second)
 	ctx := context.Background()
 
-	m.Allow(ctx, "ip")
-	m.Allow(ctx, "ip")
+	_, _ = m.Allow(ctx, "ip")
+	_, _ = m.Allow(ctx, "ip")
 	if d, _ := m.Allow(ctx, "ip"); d.Allowed {
 		t.Fatal("expected deny when empty")
 	}
@@ -105,9 +105,9 @@ func TestSweepRemovesIdleBuckets(t *testing.T) {
 	m, clock := newTestLimiter(t, 1, time.Minute)
 	ctx := context.Background()
 
-	m.Allow(ctx, "old")
+	_, _ = m.Allow(ctx, "old")
 	clock.Advance(2 * time.Minute)
-	m.Allow(ctx, "new")
+	_, _ = m.Allow(ctx, "new")
 
 	m.sweep()
 	if got := m.size(); got != 1 {
