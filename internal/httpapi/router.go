@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/aminshahid573/url-shortener/internal/idempotency"
 	"github.com/aminshahid573/url-shortener/internal/metrics"
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 )
@@ -30,6 +31,9 @@ type Options struct {
 	TrustedProxies []netip.Prefix
 	// Metrics records request metrics. Nil disables them.
 	Metrics *metrics.HTTP
+	// Idempotency stores responses for requests sent with an Idempotency-Key
+	// header. Nil disables idempotency support.
+	Idempotency idempotency.Store
 }
 
 func NewRouter(opts Options) http.Handler {
@@ -60,14 +64,19 @@ func NewRouter(opts Options) http.Handler {
 		return chain(h, append(mws, extra...)...)
 	}
 
-	var createMW []middleware
+	// Replayed responses skip the rate limit, so idempotency runs first.
+	var createMW, batchMW []middleware
+	if opts.Idempotency != nil {
+		createMW = append(createMW, idempotent(opts.Idempotency, logger))
+		batchMW = append(batchMW, idempotent(opts.Idempotency, logger))
+	}
 	if opts.CreateLimiter != nil {
 		links.limits = &limitGate{limiter: opts.CreateLimiter, ips: clientIP{trusted: opts.TrustedProxies}, logger: logger}
 		createMW = append(createMW, links.limits.middleware)
 	}
 
 	mux.Handle("POST /api/v1/links", api(links.create, createMW...))
-	mux.Handle("POST /api/v1/links/batch", api(links.createBatch))
+	mux.Handle("POST /api/v1/links/batch", api(links.createBatch, batchMW...))
 	mux.Handle("GET /api/v1/links", api(links.list))
 	mux.Handle("GET /api/v1/links/{code}", api(links.get))
 	mux.Handle("PATCH /api/v1/links/{code}", api(links.update))

@@ -11,6 +11,7 @@ A URL shortening service written in Go, backed by PostgreSQL.
 - Optional expiry; expired links return `410 Gone`
 - Listing with keyset (cursor) pagination, so page 1,000 costs the same as page 1
 - Partial updates with `PATCH`, invalidating the cache on every change
+- `Idempotency-Key` support on create endpoints: a retried request gets the original response instead of creating a duplicate, enforced across replicas through Redis
 - Bulk creation of up to 100 links, processed concurrently with a per-item status; the batch is charged against the rate limit per item
 - URL validation: http/https only, no embedded credentials, no private or loopback hosts, no links back to the service itself
 
@@ -148,6 +149,15 @@ curl -X POST localhost:8080/api/v1/links \
 ```
 
 `alias` and `expires_at` are optional. Without an alias a random 7 character code is generated.
+
+Both create endpoints accept an `Idempotency-Key` header. Retrying with the same key and body returns the stored response with `Idempotent-Replayed: true`; the same key with a different body is rejected with `422`, and a retry while the first request is still running gets `409`. Server errors are not stored, so they can be retried. Keys are kept for 24 hours and scoped to the API key that sent them.
+
+```sh
+curl -X POST localhost:8080/api/v1/links \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: 6f1c2a9e-order-42' \
+  -d '{"url":"https://go.dev"}'
+```
 
 A batch returns `200` with a result for every item, in order:
 

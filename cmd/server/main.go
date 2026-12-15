@@ -18,6 +18,7 @@ import (
 	"github.com/aminshahid573/url-shortener/internal/cache"
 	"github.com/aminshahid573/url-shortener/internal/config"
 	"github.com/aminshahid573/url-shortener/internal/httpapi"
+	"github.com/aminshahid573/url-shortener/internal/idempotency"
 	"github.com/aminshahid573/url-shortener/internal/logx"
 	"github.com/aminshahid573/url-shortener/internal/metrics"
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
@@ -116,6 +117,10 @@ func run() error {
 		HSTS:           cfg.IsProduction() && strings.HasPrefix(cfg.BaseURL, "https://"),
 		TrustedProxies: cfg.RateLimit.TrustedProxies,
 		Metrics:        metrics.NewHTTP(reg),
+		Idempotency:    idempotency.NewMemory(),
+	}
+	if rdb != nil {
+		routerOpts.Idempotency = idempotency.NewRedis(rdb, "")
 	}
 
 	if cfg.AuthEnabled {
