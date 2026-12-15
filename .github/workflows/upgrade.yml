@@ -1,0 +1,50 @@
+name: Upgrade
+
+on:
+  push:
+    branches: [upgrade-deps]
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Upgrade
+        run: |
+          go version
+          go get github.com/jackc/pgx/v5@latest \
+            github.com/redis/go-redis/v9@latest \
+            github.com/prometheus/client_golang@latest \
+            github.com/exaring/otelpgx@latest \
+            go.opentelemetry.io/otel@latest \
+            go.opentelemetry.io/otel/sdk@latest \
+            go.opentelemetry.io/otel/trace@latest \
+            go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@latest \
+            go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@latest \
+            golang.org/x/sync@latest
+          go get -u ./...
+          go mod tidy
+          go mod edit -toolchain=none
+          go mod tidy
+          head -20 go.mod
+      - name: Build and test
+        run: |
+          go build ./...
+          go vet ./... 2>&1 | tee vet.txt
+          go test ./... 2>&1 | tee test.txt
+      - name: Vulnerabilities
+        if: always()
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./... 2>&1 | tail -30 | tee vuln.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgraded
+          path: |
+            go.mod
+            go.sum
+            vet.txt
+            test.txt
+            vuln.txt
