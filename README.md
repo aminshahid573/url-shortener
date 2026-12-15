@@ -79,6 +79,8 @@ internal/ratelimit    in-memory and Redis rate limiters
 internal/shortener    domain model, validation, link service
 internal/storage      PostgreSQL and in-memory storage
 internal/tracing      OpenTelemetry setup and Redis spans
+deploy/k8s            Kustomize base and overlays
+loadtest              k6 load and spike tests
 ```
 
 ## Kubernetes
@@ -142,6 +144,26 @@ make test
 ```
 
 CI runs them against PostgreSQL and Redis service containers on the minimum supported Go version and on the latest stable release.
+
+## Performance
+
+Go benchmarks for the hot paths (`make bench`), measured on a 2-core cloud VM with in-memory storage and the full middleware stack (Go 1.24 build, before the upgrade to 1.26):
+
+| Benchmark | Time per op | Allocations |
+| --- | --- | --- |
+| Redirect, end to end through the router | 7.7 µs | 39 |
+| Create a link | 11.7 µs | 62 |
+| Stats for a link with 10,000 clicks | 20 µs | 82 |
+| Rate limiter decision (in memory) | 136 ns | 0 |
+| Queue a click | 130 ns | 0 |
+| Verify an API key | 172 ns | 1 |
+
+For a real deployment, `loadtest/` has [k6](https://k6.io) scripts:
+
+- `make load` runs redirects, creates and stats reads together at fixed arrival rates (1000, 50 and 10 per second by default) and fails if p95 redirect latency goes above 25 ms or more than 1% of requests fail
+- `make spike` simulates a link going viral: one code jumps from 10 to 5000 requests per second
+
+Both read `BASE_URL`, `API_KEY` and rate overrides such as `REDIRECT_RPS` from the environment. Raise `RATE_LIMIT_REQUESTS` on the target first, or the create scenario mostly measures `429`s.
 
 ## Supply chain
 

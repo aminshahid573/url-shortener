@@ -2,7 +2,7 @@ PKG     := ./...
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: all build run test cover bench fuzz lint fmt vet tidy clean up down k8s
+.PHONY: all build run test cover bench fuzz lint fmt vet tidy clean up down k8s load spike
 
 all: fmt vet test build
 
@@ -51,3 +51,9 @@ k8s:
 		echo "==> $$overlay"; \
 		kustomize build "$$overlay" | kubeconform -strict -summary -kubernetes-version 1.31.0 -ignore-missing-schemas; \
 	done
+
+load:
+	k6 run loadtest/load.js
+
+spike:
+	k6 run loadtest/spike.js
