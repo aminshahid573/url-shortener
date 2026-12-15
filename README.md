@@ -32,6 +32,7 @@ A URL shortening service written in Go, backed by PostgreSQL.
 
 **Operations**
 - Prometheus metrics on a separate port: per-route rate and latency, cache hit ratio, pool usage, dropped clicks
+- OpenTelemetry tracing across HTTP, PostgreSQL, Redis and the click pipeline, exported over OTLP; spans are named after routes and log lines carry the trace ID
 - Structured JSON logs with request IDs
 - Liveness and readiness probes
 - Graceful shutdown that drains in-flight requests and flushes pending clicks
@@ -53,6 +54,12 @@ curl localhost:8080/api/v1/links/golang/stats
 
 Metrics are on `localhost:9090/metrics`. Stop everything with `make down`.
 
+To see traces in Jaeger at `localhost:16686`:
+
+```sh
+TRACING_ENABLED=true docker compose --profile tracing up --build -d
+```
+
 ## Project layout
 
 ```
@@ -70,6 +77,7 @@ internal/randx        random string generation
 internal/ratelimit    in-memory and Redis rate limiters
 internal/shortener    domain model, validation, link service
 internal/storage      PostgreSQL and in-memory storage
+internal/tracing      OpenTelemetry setup and Redis spans
 ```
 
 ## Running without Docker
@@ -225,3 +233,6 @@ Redirects use `302 Found` with `Cache-Control: no-store`, so every visit is coun
 | `CACHE_NEGATIVE_TTL` | `30s` | How long unknown codes are cached as missing |
 | `AUTH_ENABLED` | `true` in production | Require API keys on `/api/v1` routes |
 | `METRICS_ADDR` | `:9090` | Prometheus `/metrics` listener; set empty to disable |
+| `TRACING_ENABLED` | on if an OTLP endpoint is set | Export OpenTelemetry traces |
+| `TRACING_SAMPLE_RATIO` | `0.1` | Share of new traces to sample; incoming sampled traces are always continued |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | | Standard OpenTelemetry exporter settings, e.g. `http://collector:4318` |

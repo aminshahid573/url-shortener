@@ -4,6 +4,8 @@ package logx
 import (
 	"context"
 	"log/slog"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 type ctxKey struct{}
@@ -19,7 +21,9 @@ func RequestID(ctx context.Context) string {
 	return id
 }
 
-// ContextHandler wraps a slog.Handler and adds the request ID from the record's context.
+// ContextHandler wraps a slog.Handler and adds the request ID and, when a
+// trace is active, the trace and span IDs from the record's context. That
+// makes it possible to jump from a log line to its trace.
 type ContextHandler struct {
 	slog.Handler
 }
@@ -31,6 +35,9 @@ func NewContextHandler(h slog.Handler) *ContextHandler {
 func (h *ContextHandler) Handle(ctx context.Context, r slog.Record) error {
 	if id := RequestID(ctx); id != "" {
 		r.AddAttrs(slog.String("request_id", id))
+	}
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		r.AddAttrs(slog.String("trace_id", sc.TraceID().String()), slog.String("span_id", sc.SpanID().String()))
 	}
 	return h.Handler.Handle(ctx, r)
 }

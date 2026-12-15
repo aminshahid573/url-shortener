@@ -7,12 +7,16 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type PoolConfig struct {
 	URL      string
 	MaxConns int32
+	// Tracing records a span for every query. Statements are parameterized,
+	// so spans carry the SQL text but never argument values.
+	Tracing bool
 }
 
 // Connect opens a connection pool and verifies the database is reachable.
@@ -24,6 +28,9 @@ func Connect(ctx context.Context, cfg PoolConfig) (*pgxpool.Pool, error) {
 	}
 	if cfg.MaxConns > 0 {
 		pc.MaxConns = cfg.MaxConns
+	}
+	if cfg.Tracing {
+		pc.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithTrimSQLInSpanName())
 	}
 	pc.MaxConnIdleTime = 5 * time.Minute
 	pc.HealthCheckPeriod = 30 * time.Second

@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/aminshahid573/url-shortener/internal/metrics"
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
+	"github.com/aminshahid573/url-shortener/internal/tracing"
 )
 
 // version is set at build time with -ldflags.
@@ -46,7 +48,25 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	store, err := openStorage(ctx, cfg.Database, logger)
+	shutdownTracing, err := tracing.Setup(ctx, tracing.Config{
+		Enabled:     cfg.Tracing.Enabled,
+		SampleRatio: cfg.Tracing.SampleRatio,
+		Version:     version,
+		Environment: cfg.Env,
+	})
+	if err != nil {
+		return err
+	}
+	// Registered first so it runs last, after everything that creates spans.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(ctx); err != nil {
+			logger.Warn("flush traces", "err", err)
+		}
+	}()
+
+	store, err := openStorage(ctx, cfg.Database, cfg.Tracing.Enabled, logger)
 	if err != nil {
 		return err
 	}
@@ -59,7 +79,7 @@ func run() error {
 
 	var rdb *redis.Client
 	if cfg.Redis.URL != "" {
-		rdb, err = openRedis(ctx, cfg.Redis.URL, reg, logger)
+		rdb, err = openRedis(ctx, cfg.Redis.URL, cfg.Tracing.Enabled, reg, logger)
 		if err != nil {
 			return err
 		}
@@ -104,6 +124,7 @@ func run() error {
 		TrustedProxies: cfg.RateLimit.TrustedProxies,
 		Metrics:        metrics.NewHTTP(reg),
 		Idempotency:    idempotency.NewMemory(),
+		Tracing:        cfg.Tracing.Enabled,
 	}
 	if rdb != nil {
 		routerOpts.Idempotency = idempotency.NewRedis(rdb, "")

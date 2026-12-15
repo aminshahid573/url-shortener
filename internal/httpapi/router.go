@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"github.com/aminshahid573/url-shortener/internal/idempotency"
 	"github.com/aminshahid573/url-shortener/internal/metrics"
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
@@ -34,6 +36,9 @@ type Options struct {
 	// Idempotency stores responses for requests sent with an Idempotency-Key
 	// header. Nil disables idempotency support.
 	Idempotency idempotency.Store
+	// Tracing creates a server span for every request except health checks,
+	// continuing traces started by the caller.
+	Tracing bool
 }
 
 func NewRouter(opts Options) http.Handler {
@@ -88,11 +93,23 @@ func NewRouter(opts Options) http.Handler {
 
 	mux.HandleFunc("GET /{code}", links.redirect)
 
-	mws := []middleware{requestID, accessLog(logger)}
+	mws := []middleware{requestID}
+	if opts.Tracing {
+		mws = append(mws, otelhttp.NewMiddleware("http.server",
+			otelhttp.WithFilter(func(r *http.Request) bool {
+				return r.URL.Path != "/healthz" && r.URL.Path != "/readyz"
+			}),
+			otelhttp.WithSpanNameFormatter(spanName),
+		))
+	}
+	mws = append(mws, accessLog(logger))
 	if opts.Metrics != nil {
 		mws = append(mws, opts.Metrics.Middleware)
 	}
 	mws = append(mws, recoverer(logger), securityHeaders(opts.HSTS))
+	if opts.Tracing {
+		mws = append(mws, routeAttribute)
+	}
 
 	return chain(mux, mws...)
 }

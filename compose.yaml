@@ -12,6 +12,9 @@ services:
       REDIS_URL: redis://redis:6379/0
       AUTH_ENABLED: ${AUTH_ENABLED:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRACING_ENABLED: ${TRACING_ENABLED:-false}
+      TRACING_SAMPLE_RATIO: ${TRACING_SAMPLE_RATIO:-1}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     depends_on:
       postgres:
         condition: service_healthy
@@ -41,6 +44,13 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # Started only with: TRACING_ENABLED=true docker compose --profile tracing up
+  jaeger:
+    image: jaegertracing/jaeger:2.1.0
+    profiles: ["tracing"]
+    ports:
+      - "16686:16686"
 
 volumes:
   postgres-data:

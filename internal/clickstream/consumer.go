@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/aminshahid573/url-shortener/internal/analytics"
+	"github.com/aminshahid573/url-shortener/internal/tracing"
 )
 
 type ConsumerConfig struct {
@@ -210,6 +212,15 @@ func (c *Consumer) process(msgs []redis.XMessage) error {
 	// a batch halfway.
 	ctx, cancel := context.WithTimeout(context.Background(), c.cfg.WriteTimeout)
 	defer cancel()
+
+	ctx, span := tracing.Start(ctx, "clickstream.process", attribute.Int("clicks.batch_size", len(msgs)))
+	defer span.End()
+	err := c.processBatch(ctx, msgs)
+	tracing.RecordError(span, err)
+	return err
+}
+
+func (c *Consumer) processBatch(ctx context.Context, msgs []redis.XMessage) error {
 
 	clicks := make([]analytics.Click, 0, len(msgs))
 	ids := make([]string, 0, len(msgs))

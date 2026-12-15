@@ -11,12 +11,13 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/aminshahid573/url-shortener/internal/breaker"
+	"github.com/aminshahid573/url-shortener/internal/tracing"
 )
 
 // openRedis connects to Redis with short timeouts and a circuit breaker.
 // Redis only makes the service faster and shares state between replicas, so
 // when it is down requests should skip it quickly rather than wait on it.
-func openRedis(ctx context.Context, url string, reg prometheus.Registerer, logger *slog.Logger) (*redis.Client, error) {
+func openRedis(ctx context.Context, url string, traced bool, reg prometheus.Registerer, logger *slog.Logger) (*redis.Client, error) {
 	opts, err := redis.ParseURL(url)
 	if err != nil {
 		// The parse error can include the URL, which may hold a password.
@@ -65,6 +66,10 @@ func openRedis(ctx context.Context, url string, reg prometheus.Registerer, logge
 		},
 	})
 	rdb.AddHook(breaker.NewRedisHook(b))
+	if traced {
+		// Added after the breaker so its spans also show rejected calls.
+		rdb.AddHook(tracing.NewRedisHook(opts.Addr))
+	}
 	reg.MustRegister(state, prometheus.NewCounterFunc(prometheus.CounterOpts{
 		Namespace: "urlshort", Name: "redis_breaker_rejected_total",
 		Help: "Redis calls skipped because the circuit breaker was open.",

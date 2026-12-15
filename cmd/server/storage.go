@@ -27,7 +27,7 @@ type storage struct {
 	poolStats func() *pgxpool.Stat
 }
 
-func openStorage(ctx context.Context, cfg config.Database, logger *slog.Logger) (*storage, error) {
+func openStorage(ctx context.Context, cfg config.Database, tracing bool, logger *slog.Logger) (*storage, error) {
 	if cfg.URL == "" {
 		logger.Warn("DATABASE_URL not set, using in-memory storage; data is lost on restart")
 		return &storage{
@@ -42,6 +42,7 @@ func openStorage(ctx context.Context, cfg config.Database, logger *slog.Logger) 
 	pool, err := postgres.Connect(ctx, postgres.PoolConfig{
 		URL:      cfg.URL,
 		MaxConns: int32(cfg.MaxConns), // validated to be at most 1000
+		Tracing:  tracing,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("connect to postgres: %w", err)

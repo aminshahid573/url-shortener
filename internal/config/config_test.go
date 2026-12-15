@@ -141,3 +141,23 @@ func TestMetricsAddrCanBeDisabled(t *testing.T) {
 		t.Fatalf("MetricsAddr = %q, %v, want empty", cfg.MetricsAddr, err)
 	}
 }
+
+func TestTracingConfig(t *testing.T) {
+	cfg, err := load(env(nil))
+	if err != nil || cfg.Tracing.Enabled || cfg.Tracing.SampleRatio != 0.1 {
+		t.Fatalf("defaults = %+v, %v", cfg.Tracing, err)
+	}
+	cfg, err = load(env(map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}))
+	if err != nil || !cfg.Tracing.Enabled {
+		t.Fatalf("an OTLP endpoint should enable tracing: %+v, %v", cfg.Tracing, err)
+	}
+	cfg, err = load(env(map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318", "TRACING_ENABLED": "false"}))
+	if err != nil || cfg.Tracing.Enabled {
+		t.Fatalf("TRACING_ENABLED=false should win: %+v, %v", cfg.Tracing, err)
+	}
+	for _, bad := range []string{"1.5", "-0.1", "half"} {
+		if _, err := load(env(map[string]string{"TRACING_SAMPLE_RATIO": bad})); err == nil {
+			t.Errorf("TRACING_SAMPLE_RATIO=%s should be rejected", bad)
+		}
+	}
+}

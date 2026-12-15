@@ -27,6 +27,12 @@ type Config struct {
 	// MetricsAddr serves Prometheus metrics on a separate listener so they
 	// are not exposed on the public port. Empty disables it.
 	MetricsAddr string
+	Tracing     Tracing
+}
+
+type Tracing struct {
+	Enabled     bool
+	SampleRatio float64
 }
 
 type HTTP struct {
@@ -108,6 +114,11 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		},
 		AuthEnabled: p.bool("AUTH_ENABLED", env == "production"),
 		MetricsAddr: p.optional("METRICS_ADDR", ":9090"),
+		Tracing: Tracing{
+			// On by default whenever an OTLP endpoint is configured.
+			Enabled:     p.bool("TRACING_ENABLED", p.string("OTEL_EXPORTER_OTLP_ENDPOINT", "") != "" || p.string("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "") != ""),
+			SampleRatio: p.float("TRACING_SAMPLE_RATIO", 0.1),
+		},
 		Redis: Redis{
 			URL:         p.string("REDIS_URL", ""),
 			CacheTTL:    p.duration("CACHE_TTL", time.Hour),
@@ -125,6 +136,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	p.check(cfg.Database.MaxConns > 0 && cfg.Database.MaxConns <= 1000, "DATABASE_MAX_CONNS must be between 1 and 1000")
 	p.check(!cfg.IsProduction() || cfg.Database.URL != "", "DATABASE_URL is required in production")
 	p.check(!cfg.AuthEnabled || cfg.Database.URL != "", "AUTH_ENABLED requires DATABASE_URL, since keys are created with keyctl")
+	p.check(cfg.Tracing.SampleRatio >= 0 && cfg.Tracing.SampleRatio <= 1, "TRACING_SAMPLE_RATIO must be between 0 and 1")
 	p.check(cfg.Analytics.BufferSize > 0, "ANALYTICS_BUFFER_SIZE must be positive")
 	p.check(cfg.Analytics.BatchSize > 0, "ANALYTICS_BATCH_SIZE must be positive")
 	p.check(validBaseURL(cfg.BaseURL), "BASE_URL must be an absolute http or https URL without query or fragment")
@@ -205,6 +217,19 @@ func (p *parser) int(key string, def int) int {
 		return def
 	}
 	return n
+}
+
+func (p *parser) float(key string, def float64) float64 {
+	raw, ok := p.lookup(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil {
+		p.errs = append(p.errs, fmt.Errorf("%s: not a number", key))
+		return def
+	}
+	return f
 }
 
 func (p *parser) bool(key string, def bool) bool {
