@@ -1,0 +1,212 @@
+package postgres
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/aminshahid573/url-shortener/internal/analytics"
+	"github.com/aminshahid573/url-shortener/internal/shortener"
+)
+
+var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// testPool connects to TEST_DATABASE_URL using a throwaway schema, so tests
+// can run in parallel and leave nothing behind.
+func testPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	schema := "test_" + hex.EncodeToString(b[:])
+
+	admin, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		pool.Close()
+		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		admin.Close()
+	})
+
+	if err := Migrate(ctx, pool, discard); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	return pool
+}
+
+func TestMigrateIsIdempotentAndConcurrent(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 5)
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- Migrate(ctx, pool, discard)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("Migrate: %v", err)
+		}
+	}
+
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("schema_migrations rows = %d, want 1", n)
+	}
+}
+
+func TestLoadMigrationsValidatesNames(t *testing.T) {
+	good := fstest.MapFS{
+		"migrations/0002_b.sql": {Data: []byte("SELECT 2")},
+		"migrations/0001_a.sql": {Data: []byte("SELECT 1")},
+		"migrations/README.md":  {Data: []byte("ignored")},
+	}
+	ms, err := loadMigrations(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 2 || ms[0].version != 1 || ms[1].version != 2 {
+		t.Fatalf("migrations = %+v", ms)
+	}
+
+	bad := []fstest.MapFS{
+		{"migrations/init.sql": {Data: []byte("")}},
+		{"migrations/0001_a.sql": {Data: []byte("")}, "migrations/0001_b.sql": {Data: []byte("")}},
+	}
+	for i, fsys := range bad {
+		if _, err := loadMigrations(fsys); err == nil {
+			t.Errorf("case %d: expected error", i)
+		}
+	}
+}
+
+func TestLinkStore(t *testing.T) {
+	store := NewLinkStore(testPool(t))
+	ctx := context.Background()
+	created := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
+
+	link := shortener.Link{Code: "AbC1234", URL: "https://example.com", CreatedAt: created}
+	if err := store.Create(ctx, link); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := store.Create(ctx, link); !errors.Is(err, shortener.ErrCodeTaken) {
+		t.Fatalf("duplicate Create err = %v, want ErrCodeTaken", err)
+	}
+
+	// Codes are case sensitive.
+	if _, err := store.Get(ctx, "abc1234"); !errors.Is(err, shortener.ErrNotFound) {
+		t.Fatalf("Get with different case err = %v, want ErrNotFound", err)
+	}
+
+	got, err := store.Get(ctx, "AbC1234")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.URL != link.URL || !got.CreatedAt.Equal(created) || !got.ExpiresAt.IsZero() {
+		t.Fatalf("Get = %+v", got)
+	}
+
+	exp := created.Add(24 * time.Hour)
+	if err := store.Create(ctx, shortener.Link{Code: "expiring", URL: "https://example.com", CreatedAt: created, ExpiresAt: exp}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.Get(ctx, "expiring")
+	if err != nil || !got.ExpiresAt.Equal(exp) {
+		t.Fatalf("Get expiring = %+v, %v", got, err)
+	}
+
+	if err := store.Delete(ctx, "AbC1234"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if err := store.Delete(ctx, "AbC1234"); !errors.Is(err, shortener.ErrNotFound) {
+		t.Fatalf("second Delete err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestClickStore(t *testing.T) {
+	pool := testPool(t)
+	links := NewLinkStore(pool)
+	clicks := NewClickStore(pool)
+	ctx := context.Background()
+
+	day := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	if err := links.Create(ctx, shortener.Link{Code: "stats", URL: "https://example.com", CreatedAt: day}); err != nil {
+		t.Fatal(err)
+	}
+
+	batch := []analytics.Click{
+		{Code: "stats", At: day.Add(-48 * time.Hour), Referrer: "old.com"},
+		{Code: "stats", At: day.Add(1 * time.Hour), Referrer: "x.com"},
+		{Code: "stats", At: day.Add(2 * time.Hour), Referrer: "x.com"},
+		{Code: "stats", At: day.Add(25 * time.Hour), Referrer: ""},
+		{Code: "deleted-link", At: day},
+	}
+	if err := clicks.SaveClicks(ctx, batch); err != nil {
+		t.Fatalf("SaveClicks: %v", err)
+	}
+
+	s, err := clicks.Stats(ctx, "stats", day)
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if s.Total != 4 {
+		t.Errorf("Total = %d, want 4 (click for unknown link must be skipped)", s.Total)
+	}
+	if !s.LastClickAt.Equal(day.Add(25 * time.Hour)) {
+		t.Errorf("LastClickAt = %v", s.LastClickAt)
+	}
+	if len(s.Daily) != 2 || !s.Daily[0].Date.Equal(day) || s.Daily[0].Clicks != 2 || s.Daily[1].Clicks != 1 {
+		t.Errorf("Daily = %+v", s.Daily)
+	}
+	if len(s.TopReferrers) != 3 || s.TopReferrers[0] != (analytics.ReferrerCount{Referrer: "x.com", Clicks: 2}) {
+		t.Errorf("TopReferrers = %+v", s.TopReferrers)
+	}
+
+	if err := links.Delete(ctx, "stats"); err != nil {
+		t.Fatal(err)
+	}
+	s, err = clicks.Stats(ctx, "stats", day)
+	if err != nil || s.Total != 0 || !s.LastClickAt.IsZero() {
+		t.Fatalf("stats after delete = %+v, %v", s, err)
+	}
+}

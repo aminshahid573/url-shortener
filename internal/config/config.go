@@ -20,6 +20,7 @@ type Config struct {
 	Log       Log
 	RateLimit RateLimit
 	Analytics Analytics
+	Database  Database
 }
 
 type HTTP struct {
@@ -37,6 +38,13 @@ type RateLimit struct {
 	Window   time.Duration
 	// TrustedProxies are networks allowed to set X-Forwarded-For.
 	TrustedProxies []netip.Prefix
+}
+
+type Database struct {
+	// URL is a PostgreSQL connection string. When empty, data is kept in memory.
+	URL         string
+	MaxConns    int
+	AutoMigrate bool
 }
 
 type Analytics struct {
@@ -79,6 +87,11 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			Window:         p.duration("RATE_LIMIT_WINDOW", time.Minute),
 			TrustedProxies: p.prefixes("TRUSTED_PROXIES"),
 		},
+		Database: Database{
+			URL:         p.string("DATABASE_URL", ""),
+			MaxConns:    p.int("DATABASE_MAX_CONNS", 10),
+			AutoMigrate: p.bool("DATABASE_AUTO_MIGRATE", true),
+		},
 		Analytics: Analytics{
 			BufferSize:    p.int("ANALYTICS_BUFFER_SIZE", 10_000),
 			BatchSize:     p.int("ANALYTICS_BATCH_SIZE", 500),
@@ -88,6 +101,8 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 
 	p.check(cfg.Log.Format == "json" || cfg.Log.Format == "text", "LOG_FORMAT must be json or text")
 	p.check(cfg.RateLimit.Requests > 0, "RATE_LIMIT_REQUESTS must be positive")
+	p.check(cfg.Database.MaxConns > 0 && cfg.Database.MaxConns <= 1000, "DATABASE_MAX_CONNS must be between 1 and 1000")
+	p.check(!cfg.IsProduction() || cfg.Database.URL != "", "DATABASE_URL is required in production")
 	p.check(cfg.Analytics.BufferSize > 0, "ANALYTICS_BUFFER_SIZE must be positive")
 	p.check(cfg.Analytics.BatchSize > 0, "ANALYTICS_BATCH_SIZE must be positive")
 	p.check(validBaseURL(cfg.BaseURL), "BASE_URL must be an absolute http or https URL without query or fragment")

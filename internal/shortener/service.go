@@ -73,7 +73,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (Link, error) {
 		return Link{}, err
 	}
 
-	now := s.now().UTC()
+	// Postgres keeps microseconds, so truncate here to return the same
+	// timestamps that a later read would.
+	now := s.now().UTC().Truncate(time.Microsecond)
 	if !p.ExpiresAt.IsZero() && !p.ExpiresAt.After(now) {
 		return Link{}, invalid("expires_at", "must be in the future")
 	}
@@ -81,7 +83,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (Link, error) {
 	link := Link{
 		URL:       dest,
 		CreatedAt: now,
-		ExpiresAt: p.ExpiresAt.UTC(),
+		ExpiresAt: p.ExpiresAt.UTC().Truncate(time.Microsecond),
 	}
 
 	if p.Alias != "" {

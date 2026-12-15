@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/aminshahid573/url-shortener/actions/workflows/ci.yml/badge.svg)](https://github.com/aminshahid573/url-shortener/actions/workflows/ci.yml)
 
-A URL shortening service written in Go, using only the standard library so far.
+A URL shortening service written in Go, backed by PostgreSQL.
 
 ## Features
 
@@ -13,6 +13,7 @@ A URL shortening service written in Go, using only the standard library so far.
 - Per-IP rate limiting on link creation, with `RateLimit-*` and `Retry-After` headers
 - `X-Forwarded-For` is only trusted from configured proxies
 - Structured JSON logs with request IDs, panic recovery, security headers
+- PostgreSQL storage through pgx, with embedded migrations guarded by an advisory lock
 - Graceful shutdown that drains in-flight requests and flushes pending clicks
 
 ## Project layout
@@ -34,7 +35,15 @@ internal/storage      storage implementations
 make run
 ```
 
-The server listens on `:8080` by default.
+The server listens on `:8080` by default. Without `DATABASE_URL` it keeps everything in memory, which is handy for quick experiments.
+
+To use PostgreSQL:
+
+```sh
+DATABASE_URL=postgres://user:pass@localhost:5432/shortener?sslmode=disable make run
+```
+
+Migrations in `internal/storage/postgres/migrations` run on startup unless `DATABASE_AUTO_MIGRATE=false`.
 
 With Docker:
 
@@ -47,6 +56,7 @@ docker run --rm -p 8080:8080 url-shortener
 
 ```sh
 make test    # tests with the race detector
+TEST_DATABASE_URL=postgres://... make test   # include PostgreSQL integration tests
 make lint    # golangci-lint
 make cover   # coverage summary
 ```
@@ -100,3 +110,6 @@ Redirects use `302 Found` with `Cache-Control: no-store`, so every visit is coun
 | `ANALYTICS_BUFFER_SIZE` | `10000` | Clicks held in memory before new ones are dropped |
 | `ANALYTICS_BATCH_SIZE` | `500` | Clicks written per batch |
 | `ANALYTICS_FLUSH_INTERVAL` | `2s` | Maximum time a click waits before being written |
+| `DATABASE_URL` | | PostgreSQL connection string, required when `APP_ENV=production` |
+| `DATABASE_MAX_CONNS` | `10` | Connection pool size |
+| `DATABASE_AUTO_MIGRATE` | `true` | Apply migrations on startup |

@@ -17,7 +17,6 @@ import (
 	"github.com/aminshahid573/url-shortener/internal/logx"
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
-	"github.com/aminshahid573/url-shortener/internal/storage/memory"
 )
 
 // version is set at build time with -ldflags.
@@ -42,13 +41,18 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	store, err := openStorage(ctx, cfg.Database, logger)
+	if err != nil {
+		return err
+	}
+	defer store.close()
+
 	links := shortener.NewService(
-		memory.NewLinkStore(),
+		store.links,
 		shortener.WithBlockedHosts(cfg.BaseHost()),
 	)
 
-	clickStore := memory.NewClickStore()
-	recorder := analytics.NewRecorder(clickStore, analytics.RecorderConfig{
+	recorder := analytics.NewRecorder(store.clicks, analytics.RecorderConfig{
 		BufferSize:    cfg.Analytics.BufferSize,
 		BatchSize:     cfg.Analytics.BatchSize,
 		FlushInterval: cfg.Analytics.FlushInterval,
@@ -66,7 +70,8 @@ func run() error {
 	routerOpts := httpapi.Options{
 		Links:          links,
 		Clicks:         recorder,
-		Stats:          analytics.NewReader(clickStore),
+		Stats:          analytics.NewReader(store.clicks),
+		Checks:         store.checks,
 		BaseURL:        cfg.BaseURL,
 		Logger:         logger,
 		HSTS:           cfg.IsProduction() && strings.HasPrefix(cfg.BaseURL, "https://"),

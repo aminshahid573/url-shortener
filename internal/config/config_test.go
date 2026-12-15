@@ -57,6 +57,7 @@ func TestLoadTrustedProxies(t *testing.T) {
 func TestLoadOverrides(t *testing.T) {
 	cfg, err := load(env(map[string]string{
 		"APP_ENV":           "production",
+		"DATABASE_URL":      "postgres://localhost/db",
 		"BASE_URL":          "https://sho.rt/",
 		"HTTP_ADDR":         ":9000",
 		"HTTP_READ_TIMEOUT": "3s",
@@ -98,5 +99,12 @@ func TestLoadCollectsAllErrors(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
 		}
+	}
+}
+
+func TestProductionRequiresDatabase(t *testing.T) {
+	_, err := load(env(map[string]string{"APP_ENV": "production"}))
+	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Fatalf("err = %v, want DATABASE_URL error", err)
 	}
 }
