@@ -1,0 +1,36 @@
+BINARY  := bin/server
+PKG     := ./...
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X main.version=$(VERSION)
+
+.PHONY: all build run test cover lint fmt vet tidy clean
+
+all: fmt vet test build
+
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/server
+
+run:
+	LOG_FORMAT=text go run ./cmd/server
+
+test:
+	go test -race -count=1 $(PKG)
+
+cover:
+	go test -race -coverprofile=coverage.out $(PKG)
+	go tool cover -func=coverage.out | tail -n 1
+
+lint:
+	golangci-lint run
+
+fmt:
+	gofmt -s -w .
+
+vet:
+	go vet $(PKG)
+
+tidy:
+	go mod tidy
+
+clean:
+	rm -rf bin coverage.out
