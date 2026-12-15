@@ -21,7 +21,9 @@ type Options struct {
 	Checks  map[string]Check
 	// HSTS enables the Strict-Transport-Security header. Only turn it on behind TLS.
 	HSTS bool
-	// CreateLimiter limits link creation per client IP. Nil disables limiting.
+	// Auth protects the /api/v1 routes with API keys. Nil leaves them open.
+	Auth Authenticator
+	// CreateLimiter limits link creation per API key or client IP. Nil disables limiting.
 	CreateLimiter ratelimit.Limiter
 	// TrustedProxies are the networks whose X-Forwarded-For header is believed.
 	TrustedProxies []netip.Prefix
@@ -47,16 +49,24 @@ func NewRouter(opts Options) http.Handler {
 	mux.HandleFunc("GET /healthz", handleLiveness)
 	mux.HandleFunc("GET /readyz", handleReadiness(opts.Checks))
 
-	var create http.Handler = http.HandlerFunc(links.create)
-	if opts.CreateLimiter != nil {
-		create = rateLimit(opts.CreateLimiter, clientIP{trusted: opts.TrustedProxies}, logger)(create)
+	api := func(h http.HandlerFunc, extra ...middleware) http.Handler {
+		var mws []middleware
+		if opts.Auth != nil {
+			mws = append(mws, requireAPIKey(opts.Auth, logger))
+		}
+		return chain(h, append(mws, extra...)...)
 	}
 
-	mux.Handle("POST /api/v1/links", create)
-	mux.HandleFunc("GET /api/v1/links/{code}", links.get)
-	mux.HandleFunc("DELETE /api/v1/links/{code}", links.delete)
+	var createMW []middleware
+	if opts.CreateLimiter != nil {
+		createMW = append(createMW, rateLimit(opts.CreateLimiter, clientIP{trusted: opts.TrustedProxies}, logger))
+	}
+
+	mux.Handle("POST /api/v1/links", api(links.create, createMW...))
+	mux.Handle("GET /api/v1/links/{code}", api(links.get))
+	mux.Handle("DELETE /api/v1/links/{code}", api(links.delete))
 	if opts.Stats != nil {
-		mux.HandleFunc("GET /api/v1/links/{code}/stats", links.getStats)
+		mux.Handle("GET /api/v1/links/{code}/stats", api(links.getStats))
 	}
 
 	mux.HandleFunc("GET /{code}", links.redirect)

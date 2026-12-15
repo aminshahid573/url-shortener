@@ -51,7 +51,7 @@ func TestRateLimitAllowed(t *testing.T) {
 	if rec.Header().Get("RateLimit-Remaining") != "9" || rec.Header().Get("RateLimit-Reset") != "6" {
 		t.Errorf("headers = %v", rec.Header())
 	}
-	if len(l.keys) != 1 || l.keys[0] != "203.0.113.9" {
+	if len(l.keys) != 1 || l.keys[0] != "ip:203.0.113.9" {
 		t.Errorf("keys = %v", l.keys)
 	}
 }

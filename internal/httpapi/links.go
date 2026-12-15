@@ -12,15 +12,24 @@ import (
 	"time"
 
 	"github.com/aminshahid573/url-shortener/internal/analytics"
+	"github.com/aminshahid573/url-shortener/internal/auth"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
 )
 
 // LinkService is the subset of shortener.Service used by the HTTP layer.
 type LinkService interface {
 	Create(ctx context.Context, p shortener.CreateParams) (shortener.Link, error)
-	Get(ctx context.Context, code string) (shortener.Link, error)
+	GetOwned(ctx context.Context, ownerID, code string) (shortener.Link, error)
 	Resolve(ctx context.Context, code string) (shortener.Link, error)
-	Delete(ctx context.Context, code string) error
+	Delete(ctx context.Context, ownerID, code string) error
+}
+
+// ownerID returns the authenticated key's ID, or empty when authentication is off.
+func ownerID(r *http.Request) string {
+	if k, ok := auth.FromContext(r.Context()); ok {
+		return k.ID
+	}
+	return ""
 }
 
 // ClickRecorder receives a click for every successful redirect. It must not block.
@@ -77,7 +86,7 @@ func (h *linkHandler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	params := shortener.CreateParams{URL: req.URL, Alias: req.Alias}
+	params := shortener.CreateParams{URL: req.URL, Alias: req.Alias, OwnerID: ownerID(r)}
 	if req.ExpiresAt != nil {
 		params.ExpiresAt = *req.ExpiresAt
 	}
@@ -94,7 +103,7 @@ func (h *linkHandler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *linkHandler) get(w http.ResponseWriter, r *http.Request) {
-	link, err := h.links.Get(r.Context(), r.PathValue("code"))
+	link, err := h.links.GetOwned(r.Context(), ownerID(r), r.PathValue("code"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -103,7 +112,7 @@ func (h *linkHandler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *linkHandler) delete(w http.ResponseWriter, r *http.Request) {
-	if err := h.links.Delete(r.Context(), r.PathValue("code")); err != nil {
+	if err := h.links.Delete(r.Context(), ownerID(r), r.PathValue("code")); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -172,7 +181,7 @@ func (h *linkHandler) getStats(w http.ResponseWriter, r *http.Request) {
 		days = n
 	}
 
-	link, err := h.links.Get(r.Context(), r.PathValue("code"))
+	link, err := h.links.GetOwned(r.Context(), ownerID(r), r.PathValue("code"))
 	if err != nil {
 		h.fail(w, r, err)
 		return

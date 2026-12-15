@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/aminshahid573/url-shortener/internal/analytics"
+	"github.com/aminshahid573/url-shortener/internal/auth"
 	"github.com/aminshahid573/url-shortener/internal/config"
 	"github.com/aminshahid573/url-shortener/internal/httpapi"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
@@ -16,6 +17,7 @@ import (
 type storage struct {
 	links  shortener.Repository
 	clicks analytics.Store
+	keys   auth.Store
 	checks map[string]httpapi.Check
 	close  func()
 }
@@ -26,6 +28,7 @@ func openStorage(ctx context.Context, cfg config.Database, logger *slog.Logger) 
 		return &storage{
 			links:  memory.NewLinkStore(),
 			clicks: memory.NewClickStore(),
+			keys:   memory.NewKeyStore(),
 			checks: map[string]httpapi.Check{},
 			close:  func() {},
 		}, nil
@@ -49,6 +52,7 @@ func openStorage(ctx context.Context, cfg config.Database, logger *slog.Logger) 
 	return &storage{
 		links:  postgres.NewLinkStore(pool),
 		clicks: postgres.NewClickStore(pool),
+		keys:   postgres.NewKeyStore(pool),
 		checks: map[string]httpapi.Check{"postgres": pool.Ping},
 		close:  pool.Close,
 	}, nil

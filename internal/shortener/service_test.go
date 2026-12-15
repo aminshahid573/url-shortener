@@ -165,7 +165,7 @@ func TestLookupRejectsInvalidCodes(t *testing.T) {
 		if _, err := svc.Resolve(ctx, code); !errors.Is(err, shortener.ErrNotFound) {
 			t.Errorf("Resolve(%q) err = %v, want ErrNotFound", code, err)
 		}
-		if err := svc.Delete(ctx, code); !errors.Is(err, shortener.ErrNotFound) {
+		if err := svc.Delete(ctx, "", code); !errors.Is(err, shortener.ErrNotFound) {
 			t.Errorf("Delete(%q) err = %v, want ErrNotFound", code, err)
 		}
 	}
@@ -179,13 +179,43 @@ func TestDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Delete(ctx, link.Code); err != nil {
+	if err := svc.Delete(ctx, "someone-else", link.Code); !errors.Is(err, shortener.ErrNotFound) {
+		t.Fatalf("Delete by another owner: err = %v, want ErrNotFound", err)
+	}
+	if err := svc.Delete(ctx, "", link.Code); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, err := svc.Get(ctx, link.Code); !errors.Is(err, shortener.ErrNotFound) {
 		t.Fatalf("Get after delete: err = %v, want ErrNotFound", err)
 	}
-	if err := svc.Delete(ctx, link.Code); !errors.Is(err, shortener.ErrNotFound) {
+	if err := svc.Delete(ctx, "", link.Code); !errors.Is(err, shortener.ErrNotFound) {
 		t.Fatalf("second Delete: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestOwnership(t *testing.T) {
+	svc := newService()
+	ctx := context.Background()
+
+	link, err := svc.Create(ctx, shortener.CreateParams{URL: "https://example.com", OwnerID: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link.OwnerID != "alice" {
+		t.Fatalf("OwnerID = %q", link.OwnerID)
+	}
+
+	if _, err := svc.GetOwned(ctx, "alice", link.Code); err != nil {
+		t.Fatalf("owner GetOwned: %v", err)
+	}
+	for _, other := range []string{"bob", ""} {
+		if _, err := svc.GetOwned(ctx, other, link.Code); !errors.Is(err, shortener.ErrNotFound) {
+			t.Errorf("GetOwned by %q err = %v, want ErrNotFound", other, err)
+		}
+	}
+
+	// Redirects are public regardless of owner.
+	if _, err := svc.Resolve(ctx, link.Code); err != nil {
+		t.Fatalf("Resolve: %v", err)
 	}
 }

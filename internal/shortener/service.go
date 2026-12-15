@@ -9,17 +9,19 @@ import (
 )
 
 // Repository persists links. Create must return ErrCodeTaken when the code
-// already exists, and Get and Delete must return ErrNotFound for unknown codes.
+// already exists, and Get must return ErrNotFound for unknown codes. Delete
+// removes the link only if it belongs to ownerID, and returns ErrNotFound otherwise.
 type Repository interface {
 	Create(ctx context.Context, link Link) error
 	Get(ctx context.Context, code string) (Link, error)
-	Delete(ctx context.Context, code string) error
+	Delete(ctx context.Context, code, ownerID string) error
 }
 
 type CreateParams struct {
 	URL       string
 	Alias     string
 	ExpiresAt time.Time
+	OwnerID   string
 }
 
 type Service struct {
@@ -84,6 +86,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (Link, error) {
 		URL:       dest,
 		CreatedAt: now,
 		ExpiresAt: p.ExpiresAt.UTC().Truncate(time.Microsecond),
+		OwnerID:   p.OwnerID,
 	}
 
 	if p.Alias != "" {
@@ -122,6 +125,19 @@ func (s *Service) Get(ctx context.Context, code string) (Link, error) {
 	return s.repo.Get(ctx, code)
 }
 
+// GetOwned returns a link only if it belongs to ownerID. Links owned by
+// someone else are reported as not found so their existence is not revealed.
+func (s *Service) GetOwned(ctx context.Context, ownerID, code string) (Link, error) {
+	link, err := s.Get(ctx, code)
+	if err != nil {
+		return Link{}, err
+	}
+	if link.OwnerID != ownerID {
+		return Link{}, ErrNotFound
+	}
+	return link, nil
+}
+
 // Resolve returns the link for a redirect. Expired links yield ErrExpired.
 func (s *Service) Resolve(ctx context.Context, code string) (Link, error) {
 	link, err := s.Get(ctx, code)
@@ -134,9 +150,9 @@ func (s *Service) Resolve(ctx context.Context, code string) (Link, error) {
 	return link, nil
 }
 
-func (s *Service) Delete(ctx context.Context, code string) error {
+func (s *Service) Delete(ctx context.Context, ownerID, code string) error {
 	if !ValidCode(code) {
 		return ErrNotFound
 	}
-	return s.repo.Delete(ctx, code)
+	return s.repo.Delete(ctx, code, ownerID)
 }

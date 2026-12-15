@@ -108,3 +108,25 @@ func TestProductionRequiresDatabase(t *testing.T) {
 		t.Fatalf("err = %v, want DATABASE_URL error", err)
 	}
 }
+
+func TestAuthDefaults(t *testing.T) {
+	cfg, err := load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AuthEnabled {
+		t.Error("auth should be off by default outside production")
+	}
+
+	cfg, err = load(env(map[string]string{"APP_ENV": "production", "DATABASE_URL": "postgres://db"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.AuthEnabled {
+		t.Error("auth should be on by default in production")
+	}
+
+	if _, err := load(env(map[string]string{"AUTH_ENABLED": "true"})); err == nil {
+		t.Error("auth without a database should be rejected")
+	}
+}

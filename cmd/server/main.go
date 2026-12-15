@@ -14,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/aminshahid573/url-shortener/internal/analytics"
+	"github.com/aminshahid573/url-shortener/internal/auth"
 	"github.com/aminshahid573/url-shortener/internal/cache"
 	"github.com/aminshahid573/url-shortener/internal/config"
 	"github.com/aminshahid573/url-shortener/internal/httpapi"
@@ -97,6 +98,12 @@ func run() error {
 		Logger:         logger,
 		HSTS:           cfg.IsProduction() && strings.HasPrefix(cfg.BaseURL, "https://"),
 		TrustedProxies: cfg.RateLimit.TrustedProxies,
+	}
+
+	if cfg.AuthEnabled {
+		routerOpts.Auth = auth.NewService(store.keys)
+	} else {
+		logger.Warn("API authentication is disabled")
 	}
 
 	if cfg.RateLimit.Enabled {

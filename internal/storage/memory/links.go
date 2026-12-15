@@ -39,11 +39,11 @@ func (s *LinkStore) Get(_ context.Context, code string) (shortener.Link, error) 
 	return link, nil
 }
 
-func (s *LinkStore) Delete(_ context.Context, code string) error {
+func (s *LinkStore) Delete(_ context.Context, code, ownerID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, ok := s.links[code]; !ok {
+	if link, ok := s.links[code]; !ok || link.OwnerID != ownerID {
 		return shortener.ErrNotFound
 	}
 	delete(s.links, code)

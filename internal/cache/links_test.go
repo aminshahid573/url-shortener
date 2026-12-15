@@ -124,7 +124,7 @@ func TestDeleteInvalidates(t *testing.T) {
 	if _, err := c.Get(ctx, "gone"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Delete(ctx, "gone"); err != nil {
+	if err := c.Delete(ctx, "gone", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Get(ctx, "gone"); !errors.Is(err, shortener.ErrNotFound) {
@@ -197,7 +197,7 @@ func TestFallsBackWhenRedisIsDown(t *testing.T) {
 	if _, err := c.Get(ctx, "abc"); err != nil {
 		t.Fatalf("Get should fall back to the repository: %v", err)
 	}
-	if err := c.Delete(ctx, "abc"); err == nil {
+	if err := c.Delete(ctx, "abc", ""); err == nil {
 		t.Fatal("Delete should report that the cache could not be invalidated")
 	}
 }

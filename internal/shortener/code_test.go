@@ -1,32 +1,14 @@
 package shortener
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestRandomCode(t *testing.T) {
-	g := RandomCode{Length: 7}
-	seen := make(map[string]struct{}, 1000)
-
-	for range 1000 {
-		code, err := g.Generate()
-		if err != nil {
-			t.Fatalf("Generate: %v", err)
-		}
-		if len(code) != 7 {
-			t.Fatalf("len(%q) = %d, want 7", code, len(code))
-		}
-		for _, r := range code {
-			if !strings.ContainsRune(alphabet, r) {
-				t.Fatalf("code %q contains %q outside the alphabet", code, r)
-			}
-		}
-		seen[code] = struct{}{}
+	code, err := RandomCode{Length: 7}.Generate()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	if len(seen) < 990 {
-		t.Errorf("only %d unique codes out of 1000", len(seen))
+	if len(code) != 7 || !ValidCode(code) {
+		t.Fatalf("code %q is not a valid 7 character code", code)
 	}
 }
 

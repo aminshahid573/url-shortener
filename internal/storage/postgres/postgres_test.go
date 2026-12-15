@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aminshahid573/url-shortener/internal/analytics"
+	"github.com/aminshahid573/url-shortener/internal/auth"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
 )
 
@@ -90,8 +91,8 @@ func TestMigrateIsIdempotentAndConcurrent(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 {
-		t.Fatalf("schema_migrations rows = %d, want 1", n)
+	if n != 2 {
+		t.Fatalf("schema_migrations rows = %d, want 2", n)
 	}
 }
 
@@ -155,10 +156,10 @@ func TestLinkStore(t *testing.T) {
 		t.Fatalf("Get expiring = %+v, %v", got, err)
 	}
 
-	if err := store.Delete(ctx, "AbC1234"); err != nil {
+	if err := store.Delete(ctx, "AbC1234", ""); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if err := store.Delete(ctx, "AbC1234"); !errors.Is(err, shortener.ErrNotFound) {
+	if err := store.Delete(ctx, "AbC1234", ""); !errors.Is(err, shortener.ErrNotFound) {
 		t.Fatalf("second Delete err = %v, want ErrNotFound", err)
 	}
 }
@@ -202,11 +203,61 @@ func TestClickStore(t *testing.T) {
 		t.Errorf("TopReferrers = %+v", s.TopReferrers)
 	}
 
-	if err := links.Delete(ctx, "stats"); err != nil {
+	if err := links.Delete(ctx, "stats", ""); err != nil {
 		t.Fatal(err)
 	}
 	s, err = clicks.Stats(ctx, "stats", day)
 	if err != nil || s.Total != 0 || !s.LastClickAt.IsZero() {
 		t.Fatalf("stats after delete = %+v, %v", s, err)
+	}
+}
+
+func TestKeyStoreAndOwnership(t *testing.T) {
+	pool := testPool(t)
+	keys := auth.NewService(NewKeyStore(pool))
+	links := NewLinkStore(pool)
+	ctx := context.Background()
+
+	token, key, err := keys.Issue(ctx, "integration")
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if got, err := keys.Authenticate(ctx, token); err != nil || got.ID != key.ID {
+		t.Fatalf("Authenticate = %+v, %v", got, err)
+	}
+
+	if err := links.Create(ctx, shortener.Link{Code: "owned", URL: "https://example.com", CreatedAt: time.Now(), OwnerID: key.ID}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := links.Get(ctx, "owned")
+	if err != nil || got.OwnerID != key.ID {
+		t.Fatalf("Get = %+v, %v", got, err)
+	}
+
+	if err := links.Delete(ctx, "owned", ""); !errors.Is(err, shortener.ErrNotFound) {
+		t.Fatalf("anonymous delete err = %v, want ErrNotFound", err)
+	}
+	if err := links.Delete(ctx, "owned", "otherkey"); !errors.Is(err, shortener.ErrNotFound) {
+		t.Fatalf("other owner delete err = %v, want ErrNotFound", err)
+	}
+
+	list, err := keys.List(ctx)
+	if err != nil || len(list) != 1 || list[0].Revoked() {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+
+	if err := keys.Revoke(ctx, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keys.Authenticate(ctx, token); !errors.Is(err, auth.ErrInvalidKey) {
+		t.Fatalf("revoked key err = %v", err)
+	}
+	if err := keys.Revoke(ctx, "missing1"); !errors.Is(err, auth.ErrNotFound) {
+		t.Fatalf("revoke unknown err = %v", err)
+	}
+
+	// Links survive revocation, and the owner can still delete them.
+	if err := links.Delete(ctx, "owned", key.ID); err != nil {
+		t.Fatalf("owner delete: %v", err)
 	}
 }

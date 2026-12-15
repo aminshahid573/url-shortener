@@ -22,6 +22,8 @@ type Config struct {
 	Analytics Analytics
 	Database  Database
 	Redis     Redis
+	// AuthEnabled requires an API key for the /api/v1 routes.
+	AuthEnabled bool
 }
 
 type HTTP struct {
@@ -74,8 +76,9 @@ func Load() (Config, error) {
 func load(lookup func(string) (string, bool)) (Config, error) {
 	p := parser{lookup: lookup}
 
+	env := p.string("APP_ENV", "development")
 	cfg := Config{
-		Env:     p.string("APP_ENV", "development"),
+		Env:     env,
 		BaseURL: strings.TrimRight(p.string("BASE_URL", "http://localhost:8080"), "/"),
 		HTTP: HTTP{
 			Addr:              p.string("HTTP_ADDR", ":8080"),
@@ -100,6 +103,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			MaxConns:    p.int("DATABASE_MAX_CONNS", 10),
 			AutoMigrate: p.bool("DATABASE_AUTO_MIGRATE", true),
 		},
+		AuthEnabled: p.bool("AUTH_ENABLED", env == "production"),
 		Redis: Redis{
 			URL:         p.string("REDIS_URL", ""),
 			CacheTTL:    p.duration("CACHE_TTL", time.Hour),
@@ -116,6 +120,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	p.check(cfg.RateLimit.Requests > 0, "RATE_LIMIT_REQUESTS must be positive")
 	p.check(cfg.Database.MaxConns > 0 && cfg.Database.MaxConns <= 1000, "DATABASE_MAX_CONNS must be between 1 and 1000")
 	p.check(!cfg.IsProduction() || cfg.Database.URL != "", "DATABASE_URL is required in production")
+	p.check(!cfg.AuthEnabled || cfg.Database.URL != "", "AUTH_ENABLED requires DATABASE_URL, since keys are created with keyctl")
 	p.check(cfg.Analytics.BufferSize > 0, "ANALYTICS_BUFFER_SIZE must be positive")
 	p.check(cfg.Analytics.BatchSize > 0, "ANALYTICS_BATCH_SIZE must be positive")
 	p.check(validBaseURL(cfg.BaseURL), "BASE_URL must be an absolute http or https URL without query or fragment")

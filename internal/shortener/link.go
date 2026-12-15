@@ -13,6 +13,9 @@ type Link struct {
 	CreatedAt time.Time
 	// ExpiresAt is zero when the link never expires.
 	ExpiresAt time.Time
+	// OwnerID is the API key that created the link, or empty when
+	// authentication is disabled.
+	OwnerID string
 }
 
 func (l Link) Expired(now time.Time) bool {

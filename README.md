@@ -12,6 +12,7 @@ A URL shortening service written in Go, backed by PostgreSQL.
 - Click analytics recorded off the request path in batches, with daily counts and top referrers
 - Per-IP rate limiting on link creation, with `RateLimit-*` and `Retry-After` headers. With Redis configured the limit is shared across replicas (GCRA in a Lua script), otherwise an in-process token bucket is used
 - `X-Forwarded-For` is only trusted from configured proxies
+- API keys (only a SHA-256 hash is stored) with per-key link ownership; redirects stay public
 - Structured JSON logs with request IDs, panic recovery, security headers
 - PostgreSQL storage through pgx, with embedded migrations guarded by an advisory lock
 - Optional Redis read-through cache for redirects, with negative caching and request coalescing
@@ -21,6 +22,9 @@ A URL shortening service written in Go, backed by PostgreSQL.
 
 ```
 cmd/server            entry point and wiring
+cmd/keyctl            API key management
+internal/auth         API key issuing and verification
+internal/cache        Redis cache for link lookups
 internal/config       environment configuration
 internal/shortener    domain model, validation, link service
 internal/analytics    click recorder and statistics
@@ -61,6 +65,24 @@ TEST_DATABASE_URL=postgres://... TEST_REDIS_URL=redis://localhost:6379/0 make te
 make lint    # golangci-lint
 make cover   # coverage summary
 ```
+
+## Authentication
+
+When `AUTH_ENABLED=true` (the default in production) every `/api/v1` request needs an API key. Keys are managed with `keyctl`, which talks to the same database:
+
+```sh
+DATABASE_URL=postgres://... go run ./cmd/keyctl create -name my-app
+DATABASE_URL=postgres://... go run ./cmd/keyctl list
+DATABASE_URL=postgres://... go run ./cmd/keyctl revoke -id <id>
+```
+
+Send the key as a bearer token:
+
+```sh
+curl -H "Authorization: Bearer usk_..." localhost:8080/api/v1/links/golang
+```
+
+A key can only read, delete and view stats for the links it created. Requests for someone else's link get `404`. Rate limits apply per key for authenticated requests and per IP otherwise.
 
 ## API
 
@@ -117,3 +139,4 @@ Redirects use `302 Found` with `Cache-Control: no-store`, so every visit is coun
 | `REDIS_URL` | | Enables the Redis cache, e.g. `redis://localhost:6379/0` |
 | `CACHE_TTL` | `1h` | How long a link stays cached (capped at its expiry) |
 | `CACHE_NEGATIVE_TTL` | `30s` | How long unknown codes are cached as missing |
+| `AUTH_ENABLED` | `true` in production | Require API keys on `/api/v1` routes |

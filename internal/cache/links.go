@@ -57,6 +57,7 @@ type cachedLink struct {
 	URL       string    `json:"u"`
 	CreatedAt time.Time `json:"c"`
 	ExpiresAt time.Time `json:"e,omitzero"`
+	OwnerID   string    `json:"o,omitempty"`
 }
 
 func (c *Links) key(code string) string {
@@ -110,7 +111,13 @@ func (c *Links) lookup(ctx context.Context, code string) (link shortener.Link, h
 		c.logger.WarnContext(ctx, "cache entry corrupt", "code", code, "err", err)
 		return shortener.Link{}, false, nil
 	}
-	return shortener.Link{Code: code, URL: cl.URL, CreatedAt: cl.CreatedAt, ExpiresAt: cl.ExpiresAt}, true, nil
+	return shortener.Link{
+		Code:      code,
+		URL:       cl.URL,
+		CreatedAt: cl.CreatedAt,
+		ExpiresAt: cl.ExpiresAt,
+		OwnerID:   cl.OwnerID,
+	}, true, nil
 }
 
 func (c *Links) store(ctx context.Context, link shortener.Link) {
@@ -123,7 +130,12 @@ func (c *Links) store(ctx context.Context, link shortener.Link) {
 		ttl = min(ttl, untilExpiry)
 	}
 
-	body, err := json.Marshal(cachedLink{URL: link.URL, CreatedAt: link.CreatedAt, ExpiresAt: link.ExpiresAt})
+	body, err := json.Marshal(cachedLink{
+		URL:       link.URL,
+		CreatedAt: link.CreatedAt,
+		ExpiresAt: link.ExpiresAt,
+		OwnerID:   link.OwnerID,
+	})
 	if err != nil {
 		c.logger.ErrorContext(ctx, "encode cache entry", "err", err)
 		return
@@ -155,8 +167,8 @@ func (c *Links) Create(ctx context.Context, link shortener.Link) error {
 	return nil
 }
 
-func (c *Links) Delete(ctx context.Context, code string) error {
-	if err := c.repo.Delete(ctx, code); err != nil {
+func (c *Links) Delete(ctx context.Context, code, ownerID string) error {
+	if err := c.repo.Delete(ctx, code, ownerID); err != nil {
 		return err
 	}
 	// A stale entry would keep redirecting a deleted link, so a failure here
