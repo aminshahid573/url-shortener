@@ -70,6 +70,15 @@ func (c Config) IsProduction() bool {
 	return c.Env == "production"
 }
 
+// BaseHost returns the host name of BaseURL without the port.
+func (c Config) BaseHost() string {
+	u, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
 func validBaseURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {

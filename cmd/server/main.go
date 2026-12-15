@@ -12,6 +12,8 @@ import (
 
 	"github.com/aminshahid573/url-shortener/internal/config"
 	"github.com/aminshahid573/url-shortener/internal/httpapi"
+	"github.com/aminshahid573/url-shortener/internal/shortener"
+	"github.com/aminshahid573/url-shortener/internal/storage/memory"
 )
 
 // version is set at build time with -ldflags.
@@ -36,9 +38,20 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	links := shortener.NewService(
+		memory.NewLinkStore(),
+		shortener.WithBlockedHosts(cfg.BaseHost()),
+	)
+
+	handler := httpapi.NewRouter(httpapi.Options{
+		Links:   links,
+		BaseURL: cfg.BaseURL,
+		Logger:  logger,
+	})
+
 	srv := &http.Server{
 		Addr:              cfg.HTTP.Addr,
-		Handler:           httpapi.NewRouter(httpapi.Options{Logger: logger}),
+		Handler:           handler,
 		ReadTimeout:       cfg.HTTP.ReadTimeout,
 		ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
 		WriteTimeout:      cfg.HTTP.WriteTimeout,

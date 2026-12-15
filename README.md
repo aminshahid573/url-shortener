@@ -13,6 +13,23 @@ The server listens on `:8080` by default.
 - `GET /healthz` liveness probe
 - `GET /readyz` readiness probe
 
+## API
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/api/v1/links` | Create a short link |
+| `GET` | `/api/v1/links/{code}` | Get link details |
+| `DELETE` | `/api/v1/links/{code}` | Delete a link |
+| `GET` | `/{code}` | Redirect to the original URL |
+
+```sh
+curl -X POST localhost:8080/api/v1/links \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://go.dev","alias":"golang","expires_at":"2027-01-01T00:00:00Z"}'
+```
+
+`alias` and `expires_at` are optional. Without an alias a random 7 character code is generated.
+
 ## Configuration
 
 | Variable | Default | Description |
