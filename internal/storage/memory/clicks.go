@@ -1,0 +1,85 @@
+package memory
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/aminshahid573/url-shortener/internal/analytics"
+)
+
+type linkClicks struct {
+	total     int64
+	last      time.Time
+	daily     map[time.Time]int64
+	referrers map[string]int64
+}
+
+// ClickStore keeps aggregated click counters rather than individual clicks.
+type ClickStore struct {
+	mu    sync.RWMutex
+	links map[string]*linkClicks
+}
+
+func NewClickStore() *ClickStore {
+	return &ClickStore{links: make(map[string]*linkClicks)}
+}
+
+func (s *ClickStore) SaveClicks(_ context.Context, clicks []analytics.Click) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, c := range clicks {
+		lc, ok := s.links[c.Code]
+		if !ok {
+			lc = &linkClicks{daily: make(map[time.Time]int64), referrers: make(map[string]int64)}
+			s.links[c.Code] = lc
+		}
+		lc.total++
+		if c.At.After(lc.last) {
+			lc.last = c.At
+		}
+		lc.daily[day(c.At)]++
+		lc.referrers[c.Referrer]++
+	}
+	return nil
+}
+
+func (s *ClickStore) Stats(_ context.Context, code string, since time.Time) (analytics.Stats, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	lc, ok := s.links[code]
+	if !ok {
+		return analytics.Stats{}, nil
+	}
+
+	stats := analytics.Stats{Total: lc.total, LastClickAt: lc.last}
+	for d, n := range lc.daily {
+		if !d.Before(since) {
+			stats.Daily = append(stats.Daily, analytics.DailyCount{Date: d, Clicks: n})
+		}
+	}
+	slices.SortFunc(stats.Daily, func(a, b analytics.DailyCount) int { return a.Date.Compare(b.Date) })
+
+	for ref, n := range lc.referrers {
+		stats.TopReferrers = append(stats.TopReferrers, analytics.ReferrerCount{Referrer: ref, Clicks: n})
+	}
+	slices.SortFunc(stats.TopReferrers, func(a, b analytics.ReferrerCount) int {
+		if c := cmp.Compare(b.Clicks, a.Clicks); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Referrer, b.Referrer)
+	})
+	if len(stats.TopReferrers) > analytics.TopReferrerLimit {
+		stats.TopReferrers = stats.TopReferrers[:analytics.TopReferrerLimit]
+	}
+	return stats, nil
+}
+
+func day(t time.Time) time.Time {
+	y, m, d := t.UTC().Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}

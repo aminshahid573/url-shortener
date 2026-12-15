@@ -3,10 +3,15 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/aminshahid573/url-shortener/internal/analytics"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
 )
 
@@ -18,10 +23,23 @@ type LinkService interface {
 	Delete(ctx context.Context, code string) error
 }
 
+// ClickRecorder receives a click for every successful redirect. It must not block.
+type ClickRecorder interface {
+	Record(c analytics.Click)
+}
+
+// StatsReader returns click statistics for a link.
+type StatsReader interface {
+	Stats(ctx context.Context, code string, days int) (analytics.Stats, error)
+}
+
 type linkHandler struct {
-	links   LinkService
-	baseURL string
-	logger  *slog.Logger
+	links       LinkService
+	clicks      ClickRecorder
+	statsReader StatsReader
+	baseURL     string
+	logger      *slog.Logger
+	now         func() time.Time
 }
 
 type createLinkRequest struct {
@@ -99,9 +117,94 @@ func (h *linkHandler) redirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.clicks != nil && r.Method == http.MethodGet {
+		h.clicks.Record(analytics.Click{
+			Code:     link.Code,
+			At:       h.now().UTC(),
+			Referrer: referrerHost(r.Referer()),
+		})
+	}
+
 	// Short links can be deleted or expire, so browsers must not cache the redirect.
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, link.URL, http.StatusFound)
+}
+
+func referrerHost(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
+
+const defaultStatsDays = 30
+
+type dailyClicks struct {
+	Date   string `json:"date"`
+	Clicks int64  `json:"clicks"`
+}
+
+type referrerClicks struct {
+	Referrer string `json:"referrer"`
+	Clicks   int64  `json:"clicks"`
+}
+
+type statsResponse struct {
+	Code          string           `json:"code"`
+	TotalClicks   int64            `json:"total_clicks"`
+	LastClickedAt *time.Time       `json:"last_clicked_at,omitempty"`
+	Daily         []dailyClicks    `json:"daily"`
+	TopReferrers  []referrerClicks `json:"top_referrers"`
+}
+
+func (h *linkHandler) getStats(w http.ResponseWriter, r *http.Request) {
+	days := defaultStatsDays
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > analytics.MaxDays {
+			h.fail(w, r, &requestError{http.StatusBadRequest, fmt.Sprintf("days must be between 1 and %d", analytics.MaxDays)})
+			return
+		}
+		days = n
+	}
+
+	link, err := h.links.Get(r.Context(), r.PathValue("code"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+
+	st, err := h.statsReader.Stats(r.Context(), link.Code, days)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+
+	resp := statsResponse{
+		Code:         link.Code,
+		TotalClicks:  st.Total,
+		Daily:        make([]dailyClicks, 0, len(st.Daily)),
+		TopReferrers: make([]referrerClicks, 0, len(st.TopReferrers)),
+	}
+	if !st.LastClickAt.IsZero() {
+		last := st.LastClickAt.UTC()
+		resp.LastClickedAt = &last
+	}
+	for _, d := range st.Daily {
+		resp.Daily = append(resp.Daily, dailyClicks{Date: d.Date.Format(time.DateOnly), Clicks: d.Clicks})
+	}
+	for _, ref := range st.TopReferrers {
+		name := ref.Referrer
+		if name == "" {
+			name = "(direct)"
+		}
+		resp.TopReferrers = append(resp.TopReferrers, referrerClicks{Referrer: name, Clicks: ref.Clicks})
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *linkHandler) fail(w http.ResponseWriter, r *http.Request, err error) {

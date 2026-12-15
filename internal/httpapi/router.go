@@ -5,12 +5,17 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"time"
 
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 )
 
 type Options struct {
-	Links   LinkService
+	Links LinkService
+	// Clicks and Stats are optional. Without them clicks are not tracked
+	// and the stats endpoint is not registered.
+	Clicks  ClickRecorder
+	Stats   StatsReader
 	BaseURL string
 	Logger  *slog.Logger
 	Checks  map[string]Check
@@ -28,7 +33,14 @@ func NewRouter(opts Options) http.Handler {
 		logger = slog.Default()
 	}
 
-	links := &linkHandler{links: opts.Links, baseURL: opts.BaseURL, logger: logger}
+	links := &linkHandler{
+		links:       opts.Links,
+		clicks:      opts.Clicks,
+		statsReader: opts.Stats,
+		baseURL:     opts.BaseURL,
+		logger:      logger,
+		now:         time.Now,
+	}
 
 	mux := http.NewServeMux()
 
@@ -43,6 +55,9 @@ func NewRouter(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/links", create)
 	mux.HandleFunc("GET /api/v1/links/{code}", links.get)
 	mux.HandleFunc("DELETE /api/v1/links/{code}", links.delete)
+	if opts.Stats != nil {
+		mux.HandleFunc("GET /api/v1/links/{code}/stats", links.getStats)
+	}
 
 	mux.HandleFunc("GET /{code}", links.redirect)
 

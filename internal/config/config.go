@@ -19,6 +19,7 @@ type Config struct {
 	HTTP      HTTP
 	Log       Log
 	RateLimit RateLimit
+	Analytics Analytics
 }
 
 type HTTP struct {
@@ -36,6 +37,12 @@ type RateLimit struct {
 	Window   time.Duration
 	// TrustedProxies are networks allowed to set X-Forwarded-For.
 	TrustedProxies []netip.Prefix
+}
+
+type Analytics struct {
+	BufferSize    int
+	BatchSize     int
+	FlushInterval time.Duration
 }
 
 type Log struct {
@@ -72,10 +79,17 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			Window:         p.duration("RATE_LIMIT_WINDOW", time.Minute),
 			TrustedProxies: p.prefixes("TRUSTED_PROXIES"),
 		},
+		Analytics: Analytics{
+			BufferSize:    p.int("ANALYTICS_BUFFER_SIZE", 10_000),
+			BatchSize:     p.int("ANALYTICS_BATCH_SIZE", 500),
+			FlushInterval: p.duration("ANALYTICS_FLUSH_INTERVAL", 2*time.Second),
+		},
 	}
 
 	p.check(cfg.Log.Format == "json" || cfg.Log.Format == "text", "LOG_FORMAT must be json or text")
 	p.check(cfg.RateLimit.Requests > 0, "RATE_LIMIT_REQUESTS must be positive")
+	p.check(cfg.Analytics.BufferSize > 0, "ANALYTICS_BUFFER_SIZE must be positive")
+	p.check(cfg.Analytics.BatchSize > 0, "ANALYTICS_BATCH_SIZE must be positive")
 	p.check(validBaseURL(cfg.BaseURL), "BASE_URL must be an absolute http or https URL without query or fragment")
 
 	if err := errors.Join(p.errs...); err != nil {

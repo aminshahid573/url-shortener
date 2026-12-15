@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/aminshahid573/url-shortener/internal/analytics"
 	"github.com/aminshahid573/url-shortener/internal/config"
 	"github.com/aminshahid573/url-shortener/internal/httpapi"
 	"github.com/aminshahid573/url-shortener/internal/logx"
@@ -46,8 +47,26 @@ func run() error {
 		shortener.WithBlockedHosts(cfg.BaseHost()),
 	)
 
+	clickStore := memory.NewClickStore()
+	recorder := analytics.NewRecorder(clickStore, analytics.RecorderConfig{
+		BufferSize:    cfg.Analytics.BufferSize,
+		BatchSize:     cfg.Analytics.BatchSize,
+		FlushInterval: cfg.Analytics.FlushInterval,
+	}, logger)
+	// Deferred before the server starts, so it runs after the server has
+	// stopped and no more clicks can arrive.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
+		defer cancel()
+		if err := recorder.Close(ctx); err != nil {
+			logger.Error("flush pending clicks", "err", err, "dropped", recorder.Dropped())
+		}
+	}()
+
 	routerOpts := httpapi.Options{
 		Links:          links,
+		Clicks:         recorder,
+		Stats:          analytics.NewReader(clickStore),
 		BaseURL:        cfg.BaseURL,
 		Logger:         logger,
 		HSTS:           cfg.IsProduction() && strings.HasPrefix(cfg.BaseURL, "https://"),

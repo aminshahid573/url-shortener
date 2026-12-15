@@ -20,6 +20,7 @@ The server listens on `:8080` by default.
 | `POST` | `/api/v1/links` | Create a short link |
 | `GET` | `/api/v1/links/{code}` | Get link details |
 | `DELETE` | `/api/v1/links/{code}` | Delete a link |
+| `GET` | `/api/v1/links/{code}/stats?days=30` | Click statistics |
 | `GET` | `/{code}` | Redirect to the original URL |
 
 ```sh
@@ -48,3 +49,6 @@ curl -X POST localhost:8080/api/v1/links \
 | `RATE_LIMIT_REQUESTS` | `30` | Requests allowed per window |
 | `RATE_LIMIT_WINDOW` | `1m` | Window over which the quota refills |
 | `TRUSTED_PROXIES` | | Comma separated CIDRs or IPs whose `X-Forwarded-For` is trusted |
+| `ANALYTICS_BUFFER_SIZE` | `10000` | Clicks held in memory before new ones are dropped |
+| `ANALYTICS_BATCH_SIZE` | `500` | Clicks written per batch |
+| `ANALYTICS_FLUSH_INTERVAL` | `2s` | Maximum time a click waits before being written |
