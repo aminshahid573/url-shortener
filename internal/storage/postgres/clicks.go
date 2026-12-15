@@ -50,7 +50,7 @@ func (s *ClickStore) SaveClicks(ctx context.Context, clicks []analytics.Click) e
 	return nil
 }
 
-func (s *ClickStore) Stats(ctx context.Context, code string, since time.Time) (analytics.Stats, error) {
+func (s *ClickStore) Stats(ctx context.Context, code string, since time.Time) (_ analytics.Stats, err error) {
 	batch := &pgx.Batch{}
 	batch.Queue(`SELECT count(*), max(clicked_at) FROM clicks WHERE code = $1`, code)
 	batch.Queue(`
@@ -68,7 +68,11 @@ func (s *ClickStore) Stats(ctx context.Context, code string, since time.Time) (a
 		LIMIT $2`, code, analytics.TopReferrerLimit)
 
 	results := s.pool.SendBatch(ctx, batch)
-	defer results.Close()
+	defer func() {
+		if cerr := results.Close(); cerr != nil && err == nil {
+			err = fmt.Errorf("close batch: %w", cerr)
+		}
+	}()
 
 	var (
 		stats analytics.Stats

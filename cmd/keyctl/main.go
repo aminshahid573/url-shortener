@@ -31,8 +31,15 @@ commands:
   revoke -id <id>       revoke a key
 `
 
+var errUsage = errors.New("missing or unknown command")
+
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	err := run(os.Args[1:], os.Stdout)
+	switch {
+	case errors.Is(err, errUsage):
+		fmt.Fprintf(os.Stderr, "keyctl: %v\n\n%s", err, usage)
+		os.Exit(2)
+	case err != nil:
 		fmt.Fprintln(os.Stderr, "keyctl:", err)
 		os.Exit(1)
 	}
@@ -40,7 +47,7 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New(usage)
+		return errUsage
 	}
 
 	var buf bytes.Buffer
@@ -122,6 +129,6 @@ func execute(args []string, out *bytes.Buffer) error {
 		return nil
 
 	default:
-		return fmt.Errorf("unknown command %q\n\n%s", cmd, usage)
+		return fmt.Errorf("%w: %q", errUsage, cmd)
 	}
 }

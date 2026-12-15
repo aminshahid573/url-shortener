@@ -63,11 +63,15 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		defer rdb.Close()
+		defer func() {
+			if err := rdb.Close(); err != nil {
+				logger.Warn("close redis client", "err", err)
+			}
+		}()
 		store.checks["redis"] = func(ctx context.Context) error { return rdb.Ping(ctx).Err() }
 	}
 
-	var linkRepo shortener.Repository = store.links
+	linkRepo := store.links
 	if rdb != nil {
 		linkRepo = cache.NewLinks(store.links, rdb, cache.Config{
 			TTL:         cfg.Redis.CacheTTL,
