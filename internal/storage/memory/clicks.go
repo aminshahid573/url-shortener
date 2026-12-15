@@ -15,6 +15,7 @@ type linkClicks struct {
 	last      time.Time
 	daily     map[time.Time]int64
 	referrers map[string]int64
+	devices   map[string]int64
 }
 
 // ClickStore keeps aggregated click counters rather than individual clicks.
@@ -34,7 +35,11 @@ func (s *ClickStore) SaveClicks(_ context.Context, clicks []analytics.Click) err
 	for _, c := range clicks {
 		lc, ok := s.links[c.Code]
 		if !ok {
-			lc = &linkClicks{daily: make(map[time.Time]int64), referrers: make(map[string]int64)}
+			lc = &linkClicks{
+				daily:     make(map[time.Time]int64),
+				referrers: make(map[string]int64),
+				devices:   make(map[string]int64),
+			}
 			s.links[c.Code] = lc
 		}
 		lc.total++
@@ -43,6 +48,7 @@ func (s *ClickStore) SaveClicks(_ context.Context, clicks []analytics.Click) err
 		}
 		lc.daily[day(c.At)]++
 		lc.referrers[c.Referrer]++
+		lc.devices[deviceOrOther(c.Device)]++
 	}
 	return nil
 }
@@ -76,7 +82,24 @@ func (s *ClickStore) Stats(_ context.Context, code string, since time.Time) (ana
 	if len(stats.TopReferrers) > analytics.TopReferrerLimit {
 		stats.TopReferrers = stats.TopReferrers[:analytics.TopReferrerLimit]
 	}
+
+	for d, n := range lc.devices {
+		stats.Devices = append(stats.Devices, analytics.DeviceCount{Device: d, Clicks: n})
+	}
+	slices.SortFunc(stats.Devices, func(a, b analytics.DeviceCount) int {
+		if c := cmp.Compare(b.Clicks, a.Clicks); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Device, b.Device)
+	})
 	return stats, nil
+}
+
+func deviceOrOther(d string) string {
+	if d == "" {
+		return analytics.DeviceOther
+	}
+	return d
 }
 
 func day(t time.Time) time.Time {

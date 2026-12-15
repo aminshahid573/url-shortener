@@ -12,6 +12,11 @@ type Click struct {
 	At   time.Time
 	// Referrer is the host of the referring page, or empty for direct visits.
 	Referrer string
+	// Device is one of the Device constants.
+	Device string
+	// Bot marks crawlers and link preview fetchers. They are counted
+	// separately and never stored.
+	Bot bool
 }
 
 type DailyCount struct {
@@ -24,11 +29,17 @@ type ReferrerCount struct {
 	Clicks   int64
 }
 
+type DeviceCount struct {
+	Device string
+	Clicks int64
+}
+
 type Stats struct {
 	Total        int64
 	LastClickAt  time.Time
 	Daily        []DailyCount
 	TopReferrers []ReferrerCount
+	Devices      []DeviceCount
 }
 
 // Store persists clicks and aggregates them.

@@ -19,6 +19,8 @@ A URL shortening service written in Go, backed by PostgreSQL.
 - PostgreSQL through pgx, with embedded migrations guarded by an advisory lock
 - Redis read-through cache for redirects, with negative caching and request coalescing
 - Click analytics recorded off the request path and written in batches
+- Crawlers and link preview fetchers (Slack, WhatsApp, Facebook and so on) are filtered out, and clicks are broken down by device
+- Rollup tables updated in the same statement as each insert, so stats for a link with millions of clicks are a handful of index lookups
 
 **Security**
 - API keys, stored only as SHA-256 hashes, with per-key link ownership
@@ -184,6 +186,8 @@ Redirects use `302 Found` with `Cache-Control: no-store`, so every visit is coun
 - **Clicks never slow down redirects.** They go into a bounded buffer and are written in batches. If the buffer fills up, clicks are dropped and counted in `urlshort_clicks_dropped_total` instead of blocking requests.
 - **The cache fails open.** If Redis is down, lookups go straight to PostgreSQL. The one exception is deleting a link: if the cache entry cannot be removed the request fails, because a stale entry would keep redirecting.
 - **The rate limiter fails open too.** An unavailable limiter backend lets requests through and logs a warning.
+- **Rollups instead of scans.** Totals, daily counts, referrers and devices live in small aggregate tables that are upserted together with the raw clicks in one statement, so they cannot drift apart. Each upsert sorts its rows so concurrent writers lock them in the same order and never deadlock.
+- **Preview fetchers are not people.** Pasting a link into Slack or WhatsApp triggers a fetch from their servers. Those requests still get the redirect but are counted in `urlshort_bot_clicks_total` instead of the link's stats.
 - **Other people's links look missing.** Reading or deleting a link owned by another key returns `404`, not `403`, so keys cannot discover which codes exist.
 
 ## Configuration

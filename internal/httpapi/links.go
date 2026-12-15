@@ -130,10 +130,13 @@ func (h *linkHandler) redirect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.clicks != nil && r.Method == http.MethodGet {
+		device, bot := analytics.ClassifyUserAgent(r.UserAgent())
 		h.clicks.Record(analytics.Click{
 			Code:     link.Code,
 			At:       h.now().UTC(),
 			Referrer: referrerHost(r.Referer()),
+			Device:   device,
+			Bot:      bot,
 		})
 	}
 
@@ -165,12 +168,18 @@ type referrerClicks struct {
 	Clicks   int64  `json:"clicks"`
 }
 
+type deviceClicks struct {
+	Device string `json:"device"`
+	Clicks int64  `json:"clicks"`
+}
+
 type statsResponse struct {
 	Code          string           `json:"code"`
 	TotalClicks   int64            `json:"total_clicks"`
 	LastClickedAt *time.Time       `json:"last_clicked_at,omitempty"`
 	Daily         []dailyClicks    `json:"daily"`
 	TopReferrers  []referrerClicks `json:"top_referrers"`
+	Devices       []deviceClicks   `json:"devices"`
 }
 
 func (h *linkHandler) getStats(w http.ResponseWriter, r *http.Request) {
@@ -201,6 +210,10 @@ func (h *linkHandler) getStats(w http.ResponseWriter, r *http.Request) {
 		TotalClicks:  st.Total,
 		Daily:        make([]dailyClicks, 0, len(st.Daily)),
 		TopReferrers: make([]referrerClicks, 0, len(st.TopReferrers)),
+		Devices:      make([]deviceClicks, 0, len(st.Devices)),
+	}
+	for _, d := range st.Devices {
+		resp.Devices = append(resp.Devices, deviceClicks{Device: d.Device, Clicks: d.Clicks})
 	}
 	if !st.LastClickAt.IsZero() {
 		last := st.LastClickAt.UTC()

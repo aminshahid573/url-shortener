@@ -96,6 +96,11 @@ func run() error {
 		Name:      "clicks_dropped_total",
 		Help:      "Clicks discarded because the analytics buffer was full.",
 	}, func() float64 { return float64(recorder.Dropped()) }))
+	reg.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+		Namespace: "urlshort",
+		Name:      "bot_clicks_total",
+		Help:      "Redirects served to crawlers and link preview fetchers, which are not counted as clicks.",
+	}, func() float64 { return float64(recorder.Bots()) }))
 
 	// Deferred before the server starts, so it runs after the server has
 	// stopped and no more clicks can arrive.

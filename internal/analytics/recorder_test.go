@@ -155,3 +155,16 @@ func BenchmarkRecord(b *testing.B) {
 		}
 	})
 }
+
+func TestRecorderCountsBotsWithoutStoring(t *testing.T) {
+	store := &captureStore{}
+	r := NewRecorder(store, RecorderConfig{}, discard)
+	r.Record(Click{Code: "a", Bot: true})
+	r.Record(Click{Code: "a", Bot: true})
+	r.Record(Click{Code: "a"})
+	closeRecorder(t, r)
+
+	if r.Bots() != 2 || store.total() != 1 {
+		t.Fatalf("bots=%d stored=%d, want 2 and 1", r.Bots(), store.total())
+	}
+}

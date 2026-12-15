@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,14 +20,48 @@ func NewClickStore(pool *pgxpool.Pool) *ClickStore {
 	return &ClickStore{pool: pool}
 }
 
-// Clicks for links that no longer exist are skipped. A link deleted between
-// the existence check and the foreign key check can still fail the insert,
-// so that case is retried once.
+// insertClicks stores raw clicks and folds them into the rollup tables in a
+// single statement, so the aggregates can never drift from the raw data.
+//
+// Clicks for links that no longer exist are skipped. Each upsert sorts its
+// rows by key so concurrent writers lock rows in the same order and cannot
+// deadlock each other.
 const insertClicks = `
-INSERT INTO clicks (code, clicked_at, referrer)
-SELECT c.code, c.clicked_at, c.referrer
-FROM unnest($1::text[], $2::timestamptz[], $3::text[]) AS c (code, clicked_at, referrer)
-WHERE EXISTS (SELECT 1 FROM links l WHERE l.code = c.code)`
+WITH input AS (
+	SELECT * FROM unnest($1::text[], $2::timestamptz[], $3::text[], $4::text[])
+		AS c (code, clicked_at, referrer, device)
+),
+inserted AS (
+	INSERT INTO clicks (code, clicked_at, referrer, device)
+	SELECT i.code, i.clicked_at, i.referrer, i.device
+	FROM input i
+	WHERE EXISTS (SELECT 1 FROM links l WHERE l.code = i.code)
+	RETURNING code, clicked_at, referrer, device
+),
+totals AS (
+	INSERT INTO click_totals AS t (code, clicks, last_clicked_at)
+	SELECT code, count(*), max(clicked_at) FROM inserted GROUP BY code ORDER BY code
+	ON CONFLICT (code) DO UPDATE
+	SET clicks = t.clicks + EXCLUDED.clicks,
+	    last_clicked_at = GREATEST(t.last_clicked_at, EXCLUDED.last_clicked_at)
+),
+daily AS (
+	INSERT INTO click_daily AS d (code, day, clicks)
+	SELECT code, (clicked_at AT TIME ZONE 'UTC')::date AS day, count(*)
+	FROM inserted GROUP BY code, day ORDER BY code, day
+	ON CONFLICT (code, day) DO UPDATE SET clicks = d.clicks + EXCLUDED.clicks
+),
+referrers AS (
+	INSERT INTO click_referrers AS r (code, referrer, clicks)
+	SELECT code, referrer, count(*) FROM inserted GROUP BY code, referrer ORDER BY code, referrer
+	ON CONFLICT (code, referrer) DO UPDATE SET clicks = r.clicks + EXCLUDED.clicks
+),
+devices AS (
+	INSERT INTO click_devices AS v (code, device, clicks)
+	SELECT code, device, count(*) FROM inserted GROUP BY code, device ORDER BY code, device
+	ON CONFLICT (code, device) DO UPDATE SET clicks = v.clicks + EXCLUDED.clicks
+)
+SELECT count(*) FROM inserted`
 
 func (s *ClickStore) SaveClicks(ctx context.Context, clicks []analytics.Click) error {
 	if len(clicks) == 0 {
@@ -36,13 +71,25 @@ func (s *ClickStore) SaveClicks(ctx context.Context, clicks []analytics.Click) e
 	codes := make([]string, len(clicks))
 	times := make([]time.Time, len(clicks))
 	refs := make([]string, len(clicks))
+	devices := make([]string, len(clicks))
 	for i, c := range clicks {
-		codes[i], times[i], refs[i] = c.Code, c.At, c.Referrer
+		device := c.Device
+		if device == "" {
+			device = analytics.DeviceOther
+		}
+		codes[i], times[i], refs[i], devices[i] = c.Code, c.At, c.Referrer, device
 	}
 
-	_, err := s.pool.Exec(ctx, insertClicks, codes, times, refs)
+	insert := func() error {
+		var n int64
+		return s.pool.QueryRow(ctx, insertClicks, codes, times, refs, devices).Scan(&n)
+	}
+
+	// A link deleted between the existence check and the foreign key check
+	// fails the statement; the retry then skips it.
+	err := insert()
 	if isPgError(err, codeForeignKeyViolation) {
-		_, err = s.pool.Exec(ctx, insertClicks, codes, times, refs)
+		err = insert()
 	}
 	if err != nil {
 		return fmt.Errorf("insert clicks: %w", err)
@@ -52,20 +99,20 @@ func (s *ClickStore) SaveClicks(ctx context.Context, clicks []analytics.Click) e
 
 func (s *ClickStore) Stats(ctx context.Context, code string, since time.Time) (_ analytics.Stats, err error) {
 	batch := &pgx.Batch{}
-	batch.Queue(`SELECT count(*), max(clicked_at) FROM clicks WHERE code = $1`, code)
+	batch.Queue(`SELECT clicks, last_clicked_at FROM click_totals WHERE code = $1`, code)
 	batch.Queue(`
-		SELECT date_trunc('day', clicked_at, 'UTC') AS day, count(*)
-		FROM clicks
-		WHERE code = $1 AND clicked_at >= $2
-		GROUP BY day
-		ORDER BY day`, code, since)
+		SELECT day, clicks FROM click_daily
+		WHERE code = $1 AND day >= $2::date
+		ORDER BY day`, code, since.UTC())
 	batch.Queue(`
-		SELECT referrer, count(*) AS n
-		FROM clicks
+		SELECT referrer, clicks FROM click_referrers
 		WHERE code = $1
-		GROUP BY referrer
-		ORDER BY n DESC, referrer
+		ORDER BY clicks DESC, referrer
 		LIMIT $2`, code, analytics.TopReferrerLimit)
+	batch.Queue(`
+		SELECT device, clicks FROM click_devices
+		WHERE code = $1
+		ORDER BY clicks DESC, device`, code)
 
 	results := s.pool.SendBatch(ctx, batch)
 	defer func() {
@@ -74,15 +121,15 @@ func (s *ClickStore) Stats(ctx context.Context, code string, since time.Time) (_
 		}
 	}()
 
-	var (
-		stats analytics.Stats
-		last  *time.Time
-	)
-	if err := results.QueryRow().Scan(&stats.Total, &last); err != nil {
+	var stats analytics.Stats
+	err = results.QueryRow().Scan(&stats.Total, &stats.LastClickAt)
+	switch {
+	case err == nil:
+		stats.LastClickAt = stats.LastClickAt.UTC()
+	case errors.Is(err, pgx.ErrNoRows):
+		// No clicks yet.
+	default:
 		return analytics.Stats{}, fmt.Errorf("click totals: %w", err)
-	}
-	if last != nil {
-		stats.LastClickAt = last.UTC()
 	}
 
 	rows, err := results.Query()
@@ -92,7 +139,7 @@ func (s *ClickStore) Stats(ctx context.Context, code string, since time.Time) (_
 	stats.Daily, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (analytics.DailyCount, error) {
 		var d analytics.DailyCount
 		err := row.Scan(&d.Date, &d.Clicks)
-		d.Date = d.Date.UTC()
+		d.Date = time.Date(d.Date.Year(), d.Date.Month(), d.Date.Day(), 0, 0, 0, 0, time.UTC)
 		return d, err
 	})
 	if err != nil {
@@ -106,6 +153,15 @@ func (s *ClickStore) Stats(ctx context.Context, code string, since time.Time) (_
 	stats.TopReferrers, err = pgx.CollectRows(rows, pgx.RowToStructByPos[analytics.ReferrerCount])
 	if err != nil {
 		return analytics.Stats{}, fmt.Errorf("top referrers: %w", err)
+	}
+
+	rows, err = results.Query()
+	if err != nil {
+		return analytics.Stats{}, fmt.Errorf("devices: %w", err)
+	}
+	stats.Devices, err = pgx.CollectRows(rows, pgx.RowToStructByPos[analytics.DeviceCount])
+	if err != nil {
+		return analytics.Stats{}, fmt.Errorf("devices: %w", err)
 	}
 	return stats, nil
 }

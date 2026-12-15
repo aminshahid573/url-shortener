@@ -46,6 +46,7 @@ type Recorder struct {
 
 	done    chan struct{}
 	dropped atomic.Int64
+	bots    atomic.Int64
 }
 
 func NewRecorder(store Store, cfg RecorderConfig, logger *slog.Logger) *Recorder {
@@ -61,8 +62,12 @@ func NewRecorder(store Store, cfg RecorderConfig, logger *slog.Logger) *Recorder
 	return r
 }
 
-// Record queues a click without blocking.
+// Record queues a click without blocking. Bot clicks are only counted.
 func (r *Recorder) Record(c Click) {
+	if c.Bot {
+		r.bots.Add(1)
+		return
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -75,6 +80,11 @@ func (r *Recorder) Record(c Click) {
 	default:
 		r.dropped.Add(1)
 	}
+}
+
+// Bots returns how many clicks from crawlers and preview fetchers were ignored.
+func (r *Recorder) Bots() int64 {
+	return r.bots.Load()
 }
 
 // Dropped returns how many clicks were discarded because the buffer was full.

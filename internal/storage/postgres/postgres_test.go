@@ -177,9 +177,9 @@ func TestClickStore(t *testing.T) {
 	}
 
 	batch := []analytics.Click{
-		{Code: "stats", At: day.Add(-48 * time.Hour), Referrer: "old.com"},
-		{Code: "stats", At: day.Add(1 * time.Hour), Referrer: "x.com"},
-		{Code: "stats", At: day.Add(2 * time.Hour), Referrer: "x.com"},
+		{Code: "stats", At: day.Add(-48 * time.Hour), Referrer: "old.com", Device: "desktop"},
+		{Code: "stats", At: day.Add(1 * time.Hour), Referrer: "x.com", Device: "mobile"},
+		{Code: "stats", At: day.Add(2 * time.Hour), Referrer: "x.com", Device: "mobile"},
 		{Code: "stats", At: day.Add(25 * time.Hour), Referrer: ""},
 		{Code: "deleted-link", At: day},
 	}
@@ -202,6 +202,10 @@ func TestClickStore(t *testing.T) {
 	}
 	if len(s.TopReferrers) != 3 || s.TopReferrers[0] != (analytics.ReferrerCount{Referrer: "x.com", Clicks: 2}) {
 		t.Errorf("TopReferrers = %+v", s.TopReferrers)
+	}
+	wantDevices := []analytics.DeviceCount{{Device: "mobile", Clicks: 2}, {Device: "desktop", Clicks: 1}, {Device: "other", Clicks: 1}}
+	if fmt.Sprint(s.Devices) != fmt.Sprint(wantDevices) {
+		t.Errorf("Devices = %+v, want %+v", s.Devices, wantDevices)
 	}
 
 	if err := links.Delete(ctx, "stats", ""); err != nil {
@@ -334,4 +338,70 @@ func mustLoadMigrations(t *testing.T) []migration {
 		t.Fatal(err)
 	}
 	return ms
+}
+
+func TestRollupsUnderConcurrentWriters(t *testing.T) {
+	pool := testPool(t)
+	links := NewLinkStore(pool)
+	clicks := NewClickStore(pool)
+	ctx := context.Background()
+
+	day := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for _, code := range []string{"aa", "bb", "cc"} {
+		if err := links.Create(ctx, shortener.Link{Code: code, URL: "https://example.com", CreatedAt: day}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Writers insert overlapping keys in opposite orders, which deadlocks
+	// unless the upserts lock rows in a consistent order.
+	const writers, batches = 6, 10
+	var wg sync.WaitGroup
+	errs := make(chan error, writers*batches)
+	for w := range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			order := []string{"aa", "bb", "cc"}
+			if w%2 == 1 {
+				order = []string{"cc", "bb", "aa"}
+			}
+			for range batches {
+				var batch []analytics.Click
+				for _, code := range order {
+					batch = append(batch,
+						analytics.Click{Code: code, At: day, Referrer: "r.com", Device: "mobile"},
+						analytics.Click{Code: code, At: day.Add(24 * time.Hour), Referrer: "s.com", Device: "desktop"},
+					)
+				}
+				errs <- clicks.SaveClicks(ctx, batch)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("SaveClicks: %v", err)
+		}
+	}
+
+	want := int64(writers * batches * 2)
+	for _, code := range []string{"aa", "bb", "cc"} {
+		s, err := clicks.Stats(ctx, code, day.AddDate(0, 0, -1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var daily int64
+		for _, d := range s.Daily {
+			daily += d.Clicks
+		}
+		var raw int64
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM clicks WHERE code = $1", code).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if s.Total != want || daily != want || raw != want {
+			t.Errorf("%s: total=%d daily=%d raw=%d, want %d", code, s.Total, daily, raw, want)
+		}
+	}
 }
