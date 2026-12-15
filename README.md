@@ -44,3 +44,7 @@ curl -X POST localhost:8080/api/v1/links \
 | `HTTP_SHUTDOWN_TIMEOUT` | `15s` | Time allowed for in-flight requests on shutdown |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `LOG_FORMAT` | `json` | `json` or `text` |
+| `RATE_LIMIT_ENABLED` | `true` | Limit link creation per client IP |
+| `RATE_LIMIT_REQUESTS` | `30` | Requests allowed per window |
+| `RATE_LIMIT_WINDOW` | `1m` | Window over which the quota refills |
+| `TRUSTED_PROXIES` | | Comma separated CIDRs or IPs whose `X-Forwarded-For` is trusted |

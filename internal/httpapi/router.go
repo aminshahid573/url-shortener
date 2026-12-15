@@ -4,6 +4,9 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"net/netip"
+
+	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 )
 
 type Options struct {
@@ -13,6 +16,10 @@ type Options struct {
 	Checks  map[string]Check
 	// HSTS enables the Strict-Transport-Security header. Only turn it on behind TLS.
 	HSTS bool
+	// CreateLimiter limits link creation per client IP. Nil disables limiting.
+	CreateLimiter ratelimit.Limiter
+	// TrustedProxies are the networks whose X-Forwarded-For header is believed.
+	TrustedProxies []netip.Prefix
 }
 
 func NewRouter(opts Options) http.Handler {
@@ -28,7 +35,12 @@ func NewRouter(opts Options) http.Handler {
 	mux.HandleFunc("GET /healthz", handleLiveness)
 	mux.HandleFunc("GET /readyz", handleReadiness(opts.Checks))
 
-	mux.HandleFunc("POST /api/v1/links", links.create)
+	var create http.Handler = http.HandlerFunc(links.create)
+	if opts.CreateLimiter != nil {
+		create = rateLimit(opts.CreateLimiter, clientIP{trusted: opts.TrustedProxies}, logger)(create)
+	}
+
+	mux.Handle("POST /api/v1/links", create)
 	mux.HandleFunc("GET /api/v1/links/{code}", links.get)
 	mux.HandleFunc("DELETE /api/v1/links/{code}", links.delete)
 

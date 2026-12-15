@@ -31,6 +31,27 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.IsProduction() {
 		t.Error("default env should not be production")
 	}
+	if !cfg.RateLimit.Enabled || cfg.RateLimit.Requests != 30 || cfg.RateLimit.Window != time.Minute {
+		t.Errorf("RateLimit = %+v", cfg.RateLimit)
+	}
+}
+
+func TestLoadTrustedProxies(t *testing.T) {
+	cfg, err := load(env(map[string]string{
+		"TRUSTED_PROXIES": "10.0.0.0/8, 192.168.1.10 ,::1, 172.16.5.4/12",
+	}))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []string{"10.0.0.0/8", "192.168.1.10/32", "::1/128", "172.16.0.0/12"}
+	if len(cfg.RateLimit.TrustedProxies) != len(want) {
+		t.Fatalf("got %v", cfg.RateLimit.TrustedProxies)
+	}
+	for i, p := range cfg.RateLimit.TrustedProxies {
+		if p.String() != want[i] {
+			t.Errorf("prefix %d = %s, want %s", i, p, want[i])
+		}
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -61,16 +82,19 @@ func TestLoadOverrides(t *testing.T) {
 
 func TestLoadCollectsAllErrors(t *testing.T) {
 	_, err := load(env(map[string]string{
-		"HTTP_READ_TIMEOUT":  "soon",
-		"HTTP_WRITE_TIMEOUT": "-1s",
-		"LOG_LEVEL":          "loud",
-		"LOG_FORMAT":         "xml",
-		"BASE_URL":           "ftp://example.com",
+		"HTTP_READ_TIMEOUT":   "soon",
+		"HTTP_WRITE_TIMEOUT":  "-1s",
+		"LOG_LEVEL":           "loud",
+		"LOG_FORMAT":          "xml",
+		"BASE_URL":            "ftp://example.com",
+		"RATE_LIMIT_ENABLED":  "maybe",
+		"RATE_LIMIT_REQUESTS": "lots",
+		"TRUSTED_PROXIES":     "10.0.0.0/33",
 	}))
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	for _, want := range []string{"HTTP_READ_TIMEOUT", "HTTP_WRITE_TIMEOUT", "LOG_LEVEL", "LOG_FORMAT", "BASE_URL"} {
+	for _, want := range []string{"HTTP_READ_TIMEOUT", "HTTP_WRITE_TIMEOUT", "LOG_LEVEL", "LOG_FORMAT", "BASE_URL", "RATE_LIMIT_ENABLED", "RATE_LIMIT_REQUESTS", "TRUSTED_PROXIES"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
 		}

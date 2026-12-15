@@ -16,14 +16,18 @@ import (
 
 const testBaseURL = "https://sho.rt"
 
-func newTestRouter(t *testing.T) http.Handler {
+func newTestRouter(t *testing.T, opts ...func(*Options)) http.Handler {
 	t.Helper()
 	svc := shortener.NewService(memory.NewLinkStore(), shortener.WithBlockedHosts("sho.rt"))
-	return NewRouter(Options{
+	o := Options{
 		Links:   svc,
 		BaseURL: testBaseURL,
 		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	}
+	for _, fn := range opts {
+		fn(&o)
+	}
+	return NewRouter(o)
 }
 
 func do(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {

@@ -5,17 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
 
 type Config struct {
-	Env     string
-	BaseURL string
-	HTTP    HTTP
-	Log     Log
+	Env       string
+	BaseURL   string
+	HTTP      HTTP
+	Log       Log
+	RateLimit RateLimit
 }
 
 type HTTP struct {
@@ -25,6 +28,14 @@ type HTTP struct {
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
 	ShutdownTimeout   time.Duration
+}
+
+type RateLimit struct {
+	Enabled  bool
+	Requests int
+	Window   time.Duration
+	// TrustedProxies are networks allowed to set X-Forwarded-For.
+	TrustedProxies []netip.Prefix
 }
 
 type Log struct {
@@ -55,9 +66,16 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			Level:  p.logLevel("LOG_LEVEL", slog.LevelInfo),
 			Format: strings.ToLower(p.string("LOG_FORMAT", "json")),
 		},
+		RateLimit: RateLimit{
+			Enabled:        p.bool("RATE_LIMIT_ENABLED", true),
+			Requests:       p.int("RATE_LIMIT_REQUESTS", 30),
+			Window:         p.duration("RATE_LIMIT_WINDOW", time.Minute),
+			TrustedProxies: p.prefixes("TRUSTED_PROXIES"),
+		},
 	}
 
 	p.check(cfg.Log.Format == "json" || cfg.Log.Format == "text", "LOG_FORMAT must be json or text")
+	p.check(cfg.RateLimit.Requests > 0, "RATE_LIMIT_REQUESTS must be positive")
 	p.check(validBaseURL(cfg.BaseURL), "BASE_URL must be an absolute http or https URL without query or fragment")
 
 	if err := errors.Join(p.errs...); err != nil {
@@ -114,6 +132,63 @@ func (p *parser) duration(key string, def time.Duration) time.Duration {
 		return def
 	}
 	return d
+}
+
+func (p *parser) int(key string, def int) int {
+	raw, ok := p.lookup(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return def
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		p.errs = append(p.errs, fmt.Errorf("%s: not an integer", key))
+		return def
+	}
+	return n
+}
+
+func (p *parser) bool(key string, def bool) bool {
+	raw, ok := p.lookup(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(strings.TrimSpace(raw))
+	if err != nil {
+		p.errs = append(p.errs, fmt.Errorf("%s: not a boolean", key))
+		return def
+	}
+	return b
+}
+
+// prefixes parses a comma separated list of CIDRs or single IP addresses.
+func (p *parser) prefixes(key string) []netip.Prefix {
+	raw, ok := p.lookup(key)
+	if !ok {
+		return nil
+	}
+	var out []netip.Prefix
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if strings.Contains(item, "/") {
+			prefix, err := netip.ParsePrefix(item)
+			if err != nil {
+				p.errs = append(p.errs, fmt.Errorf("%s: %w", key, err))
+				continue
+			}
+			out = append(out, prefix.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(item)
+		if err != nil {
+			p.errs = append(p.errs, fmt.Errorf("%s: %w", key, err))
+			continue
+		}
+		out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return out
 }
 
 func (p *parser) logLevel(key string, def slog.Level) slog.Level {

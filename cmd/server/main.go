@@ -14,6 +14,7 @@ import (
 	"github.com/aminshahid573/url-shortener/internal/config"
 	"github.com/aminshahid573/url-shortener/internal/httpapi"
 	"github.com/aminshahid573/url-shortener/internal/logx"
+	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
 	"github.com/aminshahid573/url-shortener/internal/storage/memory"
 )
@@ -45,12 +46,24 @@ func run() error {
 		shortener.WithBlockedHosts(cfg.BaseHost()),
 	)
 
-	handler := httpapi.NewRouter(httpapi.Options{
-		Links:   links,
-		BaseURL: cfg.BaseURL,
-		Logger:  logger,
-		HSTS:    cfg.IsProduction() && strings.HasPrefix(cfg.BaseURL, "https://"),
-	})
+	routerOpts := httpapi.Options{
+		Links:          links,
+		BaseURL:        cfg.BaseURL,
+		Logger:         logger,
+		HSTS:           cfg.IsProduction() && strings.HasPrefix(cfg.BaseURL, "https://"),
+		TrustedProxies: cfg.RateLimit.TrustedProxies,
+	}
+
+	if cfg.RateLimit.Enabled {
+		limiter, err := ratelimit.NewMemory(cfg.RateLimit.Requests, cfg.RateLimit.Window)
+		if err != nil {
+			return fmt.Errorf("rate limiter: %w", err)
+		}
+		defer limiter.Close()
+		routerOpts.CreateLimiter = limiter
+	}
+
+	handler := httpapi.NewRouter(routerOpts)
 
 	srv := &http.Server{
 		Addr:              cfg.HTTP.Addr,
