@@ -13,6 +13,7 @@ A URL shortening service written in Go, backed by PostgreSQL.
 - Per-IP rate limiting on link creation, with `RateLimit-*` and `Retry-After` headers. With Redis configured the limit is shared across replicas (GCRA in a Lua script), otherwise an in-process token bucket is used
 - `X-Forwarded-For` is only trusted from configured proxies
 - API keys (only a SHA-256 hash is stored) with per-key link ownership; redirects stay public
+- Prometheus metrics on a separate port: request rate and latency per route, cache hit ratio, connection pool usage, dropped clicks
 - Structured JSON logs with request IDs, panic recovery, security headers
 - PostgreSQL storage through pgx, with embedded migrations guarded by an advisory lock
 - Optional Redis read-through cache for redirects, with negative caching and request coalescing
@@ -31,6 +32,7 @@ internal/analytics    click recorder and statistics
 internal/ratelimit    token bucket limiter
 internal/httpapi      routes, handlers, middleware
 internal/logx         request-scoped logging
+internal/metrics      Prometheus metrics
 internal/storage      storage implementations
 ```
 
@@ -140,3 +142,4 @@ Redirects use `302 Found` with `Cache-Control: no-store`, so every visit is coun
 | `CACHE_TTL` | `1h` | How long a link stays cached (capped at its expiry) |
 | `CACHE_NEGATIVE_TTL` | `30s` | How long unknown codes are cached as missing |
 | `AUTH_ENABLED` | `true` in production | Require API keys on `/api/v1` routes |
+| `METRICS_ADDR` | `:9090` | Prometheus `/metrics` listener; set empty to disable |

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 
@@ -25,6 +26,8 @@ type Config struct {
 	TTL         time.Duration
 	NegativeTTL time.Duration
 	KeyPrefix   string
+	// Registerer, if set, receives a counter of cache lookups by result.
+	Registerer prometheus.Registerer
 }
 
 // Links wraps a shortener.Repository with a Redis cache.
@@ -38,6 +41,8 @@ type Links struct {
 	logger *slog.Logger
 	group  singleflight.Group
 	now    func() time.Time
+
+	lookups *prometheus.CounterVec
 }
 
 func NewLinks(repo shortener.Repository, rdb redis.UniversalClient, cfg Config, logger *slog.Logger) *Links {
@@ -50,7 +55,16 @@ func NewLinks(repo shortener.Repository, rdb redis.UniversalClient, cfg Config, 
 	if cfg.KeyPrefix == "" {
 		cfg.KeyPrefix = "urlshort:link:"
 	}
-	return &Links{repo: repo, rdb: rdb, cfg: cfg, logger: logger, now: time.Now}
+	c := &Links{repo: repo, rdb: rdb, cfg: cfg, logger: logger, now: time.Now}
+	c.lookups = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "urlshort",
+		Name:      "cache_lookups_total",
+		Help:      "Link cache lookups by result: hit, miss or error.",
+	}, []string{"result"})
+	if cfg.Registerer != nil {
+		cfg.Registerer.MustRegister(c.lookups)
+	}
+	return c
 }
 
 type cachedLink struct {
@@ -96,12 +110,15 @@ func (c *Links) Get(ctx context.Context, code string) (shortener.Link, error) {
 func (c *Links) lookup(ctx context.Context, code string) (link shortener.Link, hit bool, err error) {
 	raw, err := c.rdb.Get(ctx, c.key(code)).Result()
 	if errors.Is(err, redis.Nil) {
+		c.lookups.WithLabelValues("miss").Inc()
 		return shortener.Link{}, false, nil
 	}
 	if err != nil {
+		c.lookups.WithLabelValues("error").Inc()
 		c.logger.WarnContext(ctx, "cache read failed", "err", err)
 		return shortener.Link{}, false, nil
 	}
+	c.lookups.WithLabelValues("hit").Inc()
 	if raw == notFoundMarker {
 		return shortener.Link{}, true, shortener.ErrNotFound
 	}

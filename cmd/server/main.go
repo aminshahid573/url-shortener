@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/aminshahid573/url-shortener/internal/analytics"
@@ -19,6 +19,7 @@ import (
 	"github.com/aminshahid573/url-shortener/internal/config"
 	"github.com/aminshahid573/url-shortener/internal/httpapi"
 	"github.com/aminshahid573/url-shortener/internal/logx"
+	"github.com/aminshahid573/url-shortener/internal/metrics"
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
 )
@@ -51,6 +52,11 @@ func run() error {
 	}
 	defer store.close()
 
+	reg := metrics.NewRegistry()
+	if store.poolStats != nil {
+		registerPoolMetrics(reg, store.poolStats)
+	}
+
 	var rdb *redis.Client
 	if cfg.Redis.URL != "" {
 		rdb, err = openRedis(ctx, cfg.Redis.URL)
@@ -66,6 +72,7 @@ func run() error {
 		linkRepo = cache.NewLinks(store.links, rdb, cache.Config{
 			TTL:         cfg.Redis.CacheTTL,
 			NegativeTTL: cfg.Redis.NegativeTTL,
+			Registerer:  reg,
 		}, logger)
 	}
 
@@ -79,6 +86,12 @@ func run() error {
 		BatchSize:     cfg.Analytics.BatchSize,
 		FlushInterval: cfg.Analytics.FlushInterval,
 	}, logger)
+	reg.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+		Namespace: "urlshort",
+		Name:      "clicks_dropped_total",
+		Help:      "Clicks discarded because the analytics buffer was full.",
+	}, func() float64 { return float64(recorder.Dropped()) }))
+
 	// Deferred before the server starts, so it runs after the server has
 	// stopped and no more clicks can arrive.
 	defer func() {
@@ -98,6 +111,7 @@ func run() error {
 		Logger:         logger,
 		HSTS:           cfg.IsProduction() && strings.HasPrefix(cfg.BaseURL, "https://"),
 		TrustedProxies: cfg.RateLimit.TrustedProxies,
+		Metrics:        metrics.NewHTTP(reg),
 	}
 
 	if cfg.AuthEnabled {
@@ -127,27 +141,19 @@ func run() error {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 
-	errCh := make(chan error, 1)
-	go func() {
-		logger.Info("http server listening", "addr", cfg.HTTP.Addr, "env", cfg.Env, "version", version)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-		close(errCh)
-	}()
-
-	select {
-	case err := <-errCh:
-		return fmt.Errorf("http server: %w", err)
-	case <-ctx.Done():
+	servers := []namedServer{{name: "api", srv: srv}}
+	if cfg.MetricsAddr != "" {
+		servers = append(servers, namedServer{name: "metrics", srv: &http.Server{
+			Addr:              cfg.MetricsAddr,
+			Handler:           metrics.Handler(reg),
+			ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
+			ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		}})
 	}
 
-	logger.Info("shutting down", "timeout", cfg.HTTP.ShutdownTimeout.String())
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
-	defer cancel()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("graceful shutdown: %w", err)
+	logger.Info("starting", "env", cfg.Env, "version", version)
+	if err := serve(ctx, logger, cfg.HTTP.ShutdownTimeout, servers...); err != nil {
+		return err
 	}
 	logger.Info("server stopped")
 	return nil

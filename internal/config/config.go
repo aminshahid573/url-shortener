@@ -24,6 +24,9 @@ type Config struct {
 	Redis     Redis
 	// AuthEnabled requires an API key for the /api/v1 routes.
 	AuthEnabled bool
+	// MetricsAddr serves Prometheus metrics on a separate listener so they
+	// are not exposed on the public port. Empty disables it.
+	MetricsAddr string
 }
 
 type HTTP struct {
@@ -104,6 +107,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			AutoMigrate: p.bool("DATABASE_AUTO_MIGRATE", true),
 		},
 		AuthEnabled: p.bool("AUTH_ENABLED", env == "production"),
+		MetricsAddr: p.optional("METRICS_ADDR", ":9090"),
 		Redis: Redis{
 			URL:         p.string("REDIS_URL", ""),
 			CacheTTL:    p.duration("CACHE_TTL", time.Hour),
@@ -159,6 +163,15 @@ type parser struct {
 
 func (p *parser) string(key, def string) string {
 	if v, ok := p.lookup(key); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	return def
+}
+
+// optional returns def when key is unset, and the value as given (possibly
+// empty, to disable a feature) when it is set.
+func (p *parser) optional(key, def string) string {
+	if v, ok := p.lookup(key); ok {
 		return strings.TrimSpace(v)
 	}
 	return def

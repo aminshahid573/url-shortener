@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/aminshahid573/url-shortener/internal/analytics"
 	"github.com/aminshahid573/url-shortener/internal/auth"
 	"github.com/aminshahid573/url-shortener/internal/config"
@@ -20,6 +23,8 @@ type storage struct {
 	keys   auth.Store
 	checks map[string]httpapi.Check
 	close  func()
+	// poolStats is set when a database pool is in use.
+	poolStats func() *pgxpool.Stat
 }
 
 func openStorage(ctx context.Context, cfg config.Database, logger *slog.Logger) (*storage, error) {
@@ -50,10 +55,34 @@ func openStorage(ctx context.Context, cfg config.Database, logger *slog.Logger) 
 	}
 
 	return &storage{
-		links:  postgres.NewLinkStore(pool),
-		clicks: postgres.NewClickStore(pool),
-		keys:   postgres.NewKeyStore(pool),
-		checks: map[string]httpapi.Check{"postgres": pool.Ping},
-		close:  pool.Close,
+		links:     postgres.NewLinkStore(pool),
+		clicks:    postgres.NewClickStore(pool),
+		keys:      postgres.NewKeyStore(pool),
+		checks:    map[string]httpapi.Check{"postgres": pool.Ping},
+		close:     pool.Close,
+		poolStats: pool.Stat,
 	}, nil
+}
+
+func registerPoolMetrics(reg prometheus.Registerer, stat func() *pgxpool.Stat) {
+	gauge := func(name, help string, value func(*pgxpool.Stat) float64) prometheus.Collector {
+		return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Namespace: "urlshort",
+			Subsystem: "db_pool",
+			Name:      name,
+			Help:      help,
+		}, func() float64 { return value(stat()) })
+	}
+	reg.MustRegister(
+		gauge("acquired_conns", "Connections currently in use.", func(s *pgxpool.Stat) float64 { return float64(s.AcquiredConns()) }),
+		gauge("idle_conns", "Idle connections.", func(s *pgxpool.Stat) float64 { return float64(s.IdleConns()) }),
+		gauge("total_conns", "Open connections.", func(s *pgxpool.Stat) float64 { return float64(s.TotalConns()) }),
+		gauge("max_conns", "Maximum pool size.", func(s *pgxpool.Stat) float64 { return float64(s.MaxConns()) }),
+	)
+	reg.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+		Namespace: "urlshort",
+		Subsystem: "db_pool",
+		Name:      "acquire_wait_seconds_total",
+		Help:      "Total time spent waiting for a connection.",
+	}, func() float64 { return stat().AcquireDuration().Seconds() }))
 }

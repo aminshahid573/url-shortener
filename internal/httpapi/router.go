@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/aminshahid573/url-shortener/internal/metrics"
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 )
 
@@ -27,6 +28,8 @@ type Options struct {
 	CreateLimiter ratelimit.Limiter
 	// TrustedProxies are the networks whose X-Forwarded-For header is believed.
 	TrustedProxies []netip.Prefix
+	// Metrics records request metrics. Nil disables them.
+	Metrics *metrics.HTTP
 }
 
 func NewRouter(opts Options) http.Handler {
@@ -71,10 +74,11 @@ func NewRouter(opts Options) http.Handler {
 
 	mux.HandleFunc("GET /{code}", links.redirect)
 
-	return chain(mux,
-		requestID,
-		accessLog(logger),
-		recoverer(logger),
-		securityHeaders(opts.HSTS),
-	)
+	mws := []middleware{requestID, accessLog(logger)}
+	if opts.Metrics != nil {
+		mws = append(mws, opts.Metrics.Middleware)
+	}
+	mws = append(mws, recoverer(logger), securityHeaders(opts.HSTS))
+
+	return chain(mux, mws...)
 }

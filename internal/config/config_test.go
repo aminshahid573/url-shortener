@@ -130,3 +130,14 @@ func TestAuthDefaults(t *testing.T) {
 		t.Error("auth without a database should be rejected")
 	}
 }
+
+func TestMetricsAddrCanBeDisabled(t *testing.T) {
+	cfg, err := load(env(nil))
+	if err != nil || cfg.MetricsAddr != ":9090" {
+		t.Fatalf("default MetricsAddr = %q, %v", cfg.MetricsAddr, err)
+	}
+	cfg, err = load(env(map[string]string{"METRICS_ADDR": ""}))
+	if err != nil || cfg.MetricsAddr != "" {
+		t.Fatalf("MetricsAddr = %q, %v, want empty", cfg.MetricsAddr, err)
+	}
+}
