@@ -62,6 +62,18 @@ jobs:
       - name: Coverage
         run: go tool cover -func=coverage.out | tail -n 1
 
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Fuzz
+        run: ./scripts/fuzz.sh
+        env:
+          FUZZTIME: 20s
+
   lint:
     runs-on: ubuntu-latest
     steps:

@@ -142,3 +142,16 @@ func TestCloseRespectsContext(t *testing.T) {
 		t.Fatal("expected context error while store is blocked")
 	}
 }
+
+func BenchmarkRecord(b *testing.B) {
+	r := NewRecorder(&captureStore{}, RecorderConfig{BufferSize: 1 << 16, BatchSize: 1000}, discard)
+	b.Cleanup(func() { _ = r.Close(context.Background()) })
+	c := Click{Code: "abc", At: time.Now(), Referrer: "example.com"}
+
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			r.Record(c)
+		}
+	})
+}

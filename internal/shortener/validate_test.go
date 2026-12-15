@@ -30,6 +30,18 @@ func TestNormalizeURL(t *testing.T) {
 		{name: "loopback ip", in: "http://127.0.0.1/", wantErr: true},
 		{name: "private ip", in: "http://10.1.2.3/", wantErr: true},
 		{name: "ipv6 loopback", in: "http://[::1]/", wantErr: true},
+		{name: "internationalized host", in: "https://Bücher.example/", want: "https://b%C3%BCcher.example/"},
+		{name: "invalid utf8", in: "http://\xe2\xe2.com/", wantErr: true},
+		{name: "underscore in host", in: "http://bad_host.com/", wantErr: true},
+		{name: "ipv6 zone", in: "http://[fe80::1%25eth0]/", wantErr: true},
+		{name: "double dot", in: "http://example..com/", wantErr: true},
+		{name: "hex ipv4", in: "http://0x7f.1/", wantErr: true},
+		{name: "decimal ipv4", in: "http://2130706433/", wantErr: true},
+		{name: "short ipv4", in: "http://127.1/", wantErr: true},
+		{name: "multicast", in: "http://224.0.0.1/", wantErr: true},
+		{name: "public ip", in: "http://93.184.216.34/x", want: "http://93.184.216.34/x"},
+		{name: "public ipv6", in: "http://[2606:4700::1111]/", want: "http://[2606:4700::1111]/"},
+		{name: "digits in name", in: "https://1password.com/", want: "https://1password.com/"},
 		{name: "too long", in: "https://example.com/" + strings.Repeat("a", MaxURLLength), wantErr: true},
 	}
 

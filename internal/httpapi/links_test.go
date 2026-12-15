@@ -16,7 +16,7 @@ import (
 
 const testBaseURL = "https://sho.rt"
 
-func newTestRouter(t *testing.T, opts ...func(*Options)) http.Handler {
+func newTestRouter(t testing.TB, opts ...func(*Options)) http.Handler {
 	t.Helper()
 	svc := shortener.NewService(memory.NewLinkStore(), shortener.WithBlockedHosts("sho.rt"))
 	o := Options{

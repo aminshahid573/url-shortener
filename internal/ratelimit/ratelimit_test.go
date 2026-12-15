@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -150,3 +151,29 @@ func TestInvalidConfig(t *testing.T) {
 		t.Error("expected error for zero window")
 	}
 }
+
+func BenchmarkMemoryAllow(b *testing.B) {
+	m, err := NewMemory(1_000_000, time.Second)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(m.Close)
+	ctx := context.Background()
+
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		i := 0
+		for pb.Next() {
+			i++
+			_, _ = m.Allow(ctx, keys[i%len(keys)])
+		}
+	})
+}
+
+var keys = func() []string {
+	out := make([]string, 1024)
+	for i := range out {
+		out[i] = "ip:" + strconv.Itoa(i)
+	}
+	return out
+}()

@@ -2,7 +2,7 @@ PKG     := ./...
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: all build run test cover lint fmt vet tidy clean up down
+.PHONY: all build run test cover bench fuzz lint fmt vet tidy clean up down
 
 all: fmt vet test build
 
@@ -18,6 +18,12 @@ test:
 cover:
 	go test -race -coverprofile=coverage.out $(PKG)
 	go tool cover -func=coverage.out | tail -n 1
+
+bench:
+	go test -run '^$$' -bench . -benchmem ./...
+
+fuzz:
+	./scripts/fuzz.sh
 
 lint:
 	golangci-lint run

@@ -85,7 +85,11 @@ Migrations in `internal/storage/postgres/migrations` run on startup unless `DATA
 make test    # unit tests with the race detector
 make lint    # golangci-lint
 make cover   # coverage summary
+make bench   # benchmarks
+make fuzz    # run every fuzz target (FUZZTIME=30s each by default)
 ```
+
+Fuzzing already caught two real bugs in URL validation: a URL could pass the length check and then grow past it once escaped, and an IPv6 address with a zone (`fe80::1%eth0`) slipped past the private address check. Failing inputs found by the fuzzer are kept in `testdata/fuzz` and run as regular tests.
 
 Integration tests run when these are set, and are skipped otherwise:
 

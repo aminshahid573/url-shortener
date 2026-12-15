@@ -97,3 +97,38 @@ func TestContext(t *testing.T) {
 		t.Fatalf("FromContext = %+v, %v", k, ok)
 	}
 }
+
+func FuzzAuthenticate(f *testing.F) {
+	svc := auth.NewService(memory.NewKeyStore())
+	token, _, err := svc.Issue(context.Background(), "fuzz")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(token[:len(token)-1] + "Z")
+	f.Add("usk_" + strings.Repeat("0", 40))
+	f.Add("")
+
+	f.Fuzz(func(t *testing.T, candidate string) {
+		if candidate == token {
+			return
+		}
+		if _, err := svc.Authenticate(context.Background(), candidate); !errors.Is(err, auth.ErrInvalidKey) {
+			t.Fatalf("Authenticate(%q) err = %v, want ErrInvalidKey", candidate, err)
+		}
+	})
+}
+
+func BenchmarkAuthenticate(b *testing.B) {
+	svc := auth.NewService(memory.NewKeyStore())
+	token, _, err := svc.Issue(context.Background(), "bench")
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := svc.Authenticate(ctx, token); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
