@@ -3,10 +3,13 @@ name: Upgrade
 on:
   push:
     branches: [upgrade-deps]
+    paths: [.github/workflows/upgrade.yml]
 
 jobs:
   upgrade:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -38,13 +41,12 @@ jobs:
       - name: Vulnerabilities
         if: always()
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./... 2>&1 | tail -30 | tee vuln.txt
-      - uses: actions/upload-artifact@v4
+      - name: Push results to the branch
         if: always()
-        with:
-          name: upgraded
-          path: |
-            go.mod
-            go.sum
-            vet.txt
-            test.txt
-            vuln.txt
+        run: |
+          mkdir -p upgrade-results
+          mv vet.txt test.txt vuln.txt upgrade-results/ 2>/dev/null || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add go.mod go.sum upgrade-results
+          git commit -m "upgrade results" && git push
