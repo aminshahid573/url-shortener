@@ -8,13 +8,18 @@ import (
 	"time"
 )
 
-// Repository persists links. Create must return ErrCodeTaken when the code
-// already exists, and Get must return ErrNotFound for unknown codes. Delete
-// removes the link only if it belongs to ownerID, and returns ErrNotFound otherwise.
+// Repository persists links.
+//
+// Create returns ErrCodeTaken when the code already exists, and Get returns
+// ErrNotFound for unknown codes. Update and Delete only touch a link that
+// belongs to ownerID and return ErrNotFound otherwise. List returns an
+// owner's links newest first, starting after the given position.
 type Repository interface {
 	Create(ctx context.Context, link Link) error
 	Get(ctx context.Context, code string) (Link, error)
+	Update(ctx context.Context, code, ownerID string, u Update) (Link, error)
 	Delete(ctx context.Context, code, ownerID string) error
+	List(ctx context.Context, ownerID string, after Position, limit int) ([]Link, error)
 }
 
 type CreateParams struct {

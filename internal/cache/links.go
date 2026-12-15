@@ -184,6 +184,23 @@ func (c *Links) Create(ctx context.Context, link shortener.Link) error {
 	return nil
 }
 
+func (c *Links) Update(ctx context.Context, code, ownerID string, u shortener.Update) (shortener.Link, error) {
+	link, err := c.repo.Update(ctx, code, ownerID, u)
+	if err != nil {
+		return shortener.Link{}, err
+	}
+	// Report a failed invalidation for the same reason as in Delete.
+	if err := c.invalidate(ctx, code); err != nil {
+		return shortener.Link{}, err
+	}
+	return link, nil
+}
+
+// List is not cached: it serves the management API, not redirects.
+func (c *Links) List(ctx context.Context, ownerID string, after shortener.Position, limit int) ([]shortener.Link, error) {
+	return c.repo.List(ctx, ownerID, after, limit)
+}
+
 func (c *Links) Delete(ctx context.Context, code, ownerID string) error {
 	if err := c.repo.Delete(ctx, code, ownerID); err != nil {
 		return err

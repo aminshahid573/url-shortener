@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -91,8 +92,8 @@ func TestMigrateIsIdempotentAndConcurrent(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 2 {
-		t.Fatalf("schema_migrations rows = %d, want 2", n)
+	if want := len(mustLoadMigrations(t)); n != want {
+		t.Fatalf("schema_migrations rows = %d, want %d", n, want)
 	}
 }
 
@@ -260,4 +261,77 @@ func TestKeyStoreAndOwnership(t *testing.T) {
 	if err := links.Delete(ctx, "owned", key.ID); err != nil {
 		t.Fatalf("owner delete: %v", err)
 	}
+}
+
+func TestListAndUpdate(t *testing.T) {
+	pool := testPool(t)
+	keys := auth.NewService(NewKeyStore(pool))
+	links := NewLinkStore(pool)
+	ctx := context.Background()
+
+	_, key, err := keys.Issue(ctx, "lister")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 7 {
+		owner := key.ID
+		if i == 6 {
+			owner = ""
+		}
+		l := shortener.Link{Code: fmt.Sprintf("code%d", i), URL: "https://example.com", CreatedAt: base.Add(time.Duration(i/2) * time.Minute), OwnerID: owner}
+		if err := links.Create(ctx, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first, err := links.List(ctx, key.ID, shortener.Position{}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codes []string
+	for _, l := range first {
+		codes = append(codes, l.Code)
+	}
+	if fmt.Sprint(codes) != "[code5 code4 code3 code2]" {
+		t.Fatalf("first page = %v", codes)
+	}
+
+	last := first[len(first)-1]
+	rest, err := links.List(ctx, key.ID, shortener.Position{CreatedAt: last.CreatedAt, Code: last.Code}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rest) != 2 || rest[0].Code != "code1" || rest[1].Code != "code0" {
+		t.Fatalf("second page = %+v", rest)
+	}
+
+	anon, err := links.List(ctx, "", shortener.Position{}, 10)
+	if err != nil || len(anon) != 1 || anon[0].Code != "code6" {
+		t.Fatalf("anonymous list = %+v, %v", anon, err)
+	}
+
+	newURL := "https://example.org"
+	exp := base.Add(time.Hour)
+	got, err := links.Update(ctx, "code0", key.ID, shortener.Update{URL: &newURL, ExpiresAt: &exp})
+	if err != nil || got.URL != newURL || !got.ExpiresAt.Equal(exp) {
+		t.Fatalf("Update = %+v, %v", got, err)
+	}
+	got, err = links.Update(ctx, "code0", key.ID, shortener.Update{ClearExpiry: true})
+	if err != nil || got.URL != newURL || !got.ExpiresAt.IsZero() {
+		t.Fatalf("clear expiry = %+v, %v", got, err)
+	}
+	if _, err := links.Update(ctx, "code0", "", shortener.Update{URL: &newURL}); !errors.Is(err, shortener.ErrNotFound) {
+		t.Fatalf("anonymous update of owned link: err = %v", err)
+	}
+}
+
+func mustLoadMigrations(t *testing.T) []migration {
+	t.Helper()
+	ms, err := loadMigrations(migrationFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ms
 }

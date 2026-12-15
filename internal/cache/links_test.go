@@ -201,3 +201,24 @@ func TestFallsBackWhenRedisIsDown(t *testing.T) {
 		t.Fatal("Delete should report that the cache could not be invalidated")
 	}
 }
+
+func TestUpdateInvalidates(t *testing.T) {
+	c, _, _ := newTestCache(t, Config{})
+	ctx := context.Background()
+
+	if err := c.Create(ctx, shortener.Link{Code: "moving", URL: "https://old.example"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(ctx, "moving"); err != nil {
+		t.Fatal(err)
+	}
+
+	newURL := "https://new.example"
+	if _, err := c.Update(ctx, "moving", "", shortener.Update{URL: &newURL}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Get(ctx, "moving")
+	if err != nil || got.URL != newURL {
+		t.Fatalf("Get after update = %+v, %v", got, err)
+	}
+}

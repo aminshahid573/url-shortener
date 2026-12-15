@@ -2,8 +2,11 @@
 package memory
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/aminshahid573/url-shortener/internal/shortener"
 )
@@ -48,4 +51,47 @@ func (s *LinkStore) Delete(_ context.Context, code, ownerID string) error {
 	}
 	delete(s.links, code)
 	return nil
+}
+
+func (s *LinkStore) Update(_ context.Context, code, ownerID string, u shortener.Update) (shortener.Link, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	link, ok := s.links[code]
+	if !ok || link.OwnerID != ownerID {
+		return shortener.Link{}, shortener.ErrNotFound
+	}
+	if u.URL != nil {
+		link.URL = *u.URL
+	}
+	switch {
+	case u.ClearExpiry:
+		link.ExpiresAt = time.Time{}
+	case u.ExpiresAt != nil:
+		link.ExpiresAt = *u.ExpiresAt
+	}
+	s.links[code] = link
+	return link, nil
+}
+
+func (s *LinkStore) List(_ context.Context, ownerID string, after shortener.Position, limit int) ([]shortener.Link, error) {
+	s.mu.RLock()
+	var out []shortener.Link
+	for _, l := range s.links {
+		if l.OwnerID == ownerID && after.Before(l) {
+			out = append(out, l)
+		}
+	}
+	s.mu.RUnlock()
+
+	slices.SortFunc(out, func(a, b shortener.Link) int {
+		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.Code, a.Code)
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }

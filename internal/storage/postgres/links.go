@@ -40,22 +40,17 @@ func (s *LinkStore) Create(ctx context.Context, link shortener.Link) error {
 	return nil
 }
 
-func (s *LinkStore) Get(ctx context.Context, code string) (shortener.Link, error) {
+const linkColumns = `code, url, created_at, expires_at, owner_id`
+
+func scanLink(row pgx.Row) (shortener.Link, error) {
 	var (
 		link      shortener.Link
 		expiresAt *time.Time
 		ownerID   *string
 	)
-	err := s.pool.QueryRow(ctx,
-		`SELECT code, url, created_at, expires_at, owner_id FROM links WHERE code = $1`, code,
-	).Scan(&link.Code, &link.URL, &link.CreatedAt, &expiresAt, &ownerID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return shortener.Link{}, shortener.ErrNotFound
+	if err := row.Scan(&link.Code, &link.URL, &link.CreatedAt, &expiresAt, &ownerID); err != nil {
+		return shortener.Link{}, err
 	}
-	if err != nil {
-		return shortener.Link{}, fmt.Errorf("select link: %w", err)
-	}
-
 	link.CreatedAt = link.CreatedAt.UTC()
 	if expiresAt != nil {
 		link.ExpiresAt = expiresAt.UTC()
@@ -64,6 +59,67 @@ func (s *LinkStore) Get(ctx context.Context, code string) (shortener.Link, error
 		link.OwnerID = *ownerID
 	}
 	return link, nil
+}
+
+func (s *LinkStore) Get(ctx context.Context, code string) (shortener.Link, error) {
+	link, err := scanLink(s.pool.QueryRow(ctx, `SELECT `+linkColumns+` FROM links WHERE code = $1`, code))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return shortener.Link{}, shortener.ErrNotFound
+	}
+	if err != nil {
+		return shortener.Link{}, fmt.Errorf("select link: %w", err)
+	}
+	return link, nil
+}
+
+func (s *LinkStore) Update(ctx context.Context, code, ownerID string, u shortener.Update) (shortener.Link, error) {
+	link, err := scanLink(s.pool.QueryRow(ctx, `
+		UPDATE links SET
+			url        = COALESCE($3, url),
+			expires_at = CASE WHEN $4 THEN NULL ELSE COALESCE($5, expires_at) END
+		WHERE code = $1 AND owner_id IS NOT DISTINCT FROM $2
+		RETURNING `+linkColumns,
+		code, nullString(ownerID), u.URL, u.ClearExpiry, u.ExpiresAt,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return shortener.Link{}, shortener.ErrNotFound
+	}
+	if err != nil {
+		return shortener.Link{}, fmt.Errorf("update link: %w", err)
+	}
+	return link, nil
+}
+
+func (s *LinkStore) List(ctx context.Context, ownerID string, after shortener.Position, limit int) ([]shortener.Link, error) {
+	// The row comparison matches the index order, so each page is a single
+	// index range scan no matter how deep into the list it is.
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if after.IsZero() {
+		rows, err = s.pool.Query(ctx, `
+			SELECT `+linkColumns+` FROM links
+			WHERE owner_id IS NOT DISTINCT FROM $1
+			ORDER BY created_at DESC, code DESC
+			LIMIT $2`, nullString(ownerID), limit)
+	} else {
+		rows, err = s.pool.Query(ctx, `
+			SELECT `+linkColumns+` FROM links
+			WHERE owner_id IS NOT DISTINCT FROM $1 AND (created_at, code) < ($2, $3)
+			ORDER BY created_at DESC, code DESC
+			LIMIT $4`, nullString(ownerID), after.CreatedAt, after.Code, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list links: %w", err)
+	}
+	links, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (shortener.Link, error) {
+		return scanLink(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list links: %w", err)
+	}
+	return links, nil
 }
 
 func (s *LinkStore) Delete(ctx context.Context, code, ownerID string) error {

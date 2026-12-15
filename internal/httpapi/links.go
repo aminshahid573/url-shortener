@@ -21,7 +21,9 @@ type LinkService interface {
 	Create(ctx context.Context, p shortener.CreateParams) (shortener.Link, error)
 	GetOwned(ctx context.Context, ownerID, code string) (shortener.Link, error)
 	Resolve(ctx context.Context, code string) (shortener.Link, error)
+	Update(ctx context.Context, ownerID, code string, u shortener.Update) (shortener.Link, error)
 	Delete(ctx context.Context, ownerID, code string) error
+	List(ctx context.Context, ownerID, cursor string, limit int) (shortener.Page, error)
 }
 
 // ownerID returns the authenticated key's ID, or empty when authentication is off.
@@ -230,6 +232,8 @@ func (h *linkHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 			Message: valErr.Message,
 			Field:   valErr.Field,
 		}})
+	case errors.Is(err, shortener.ErrInvalidCursor):
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid cursor")
 	case errors.Is(err, shortener.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "link not found")
 	case errors.Is(err, shortener.ErrExpired):

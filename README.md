@@ -9,6 +9,8 @@ A URL shortening service written in Go, backed by PostgreSQL.
 **Links**
 - Random 7 character base62 codes from `crypto/rand`, or custom aliases
 - Optional expiry; expired links return `410 Gone`
+- Listing with keyset (cursor) pagination, so page 1,000 costs the same as page 1
+- Partial updates with `PATCH`, invalidating the cache on every change
 - URL validation: http/https only, no embedded credentials, no private or loopback hosts, no links back to the service itself
 
 **Storage and performance**
@@ -130,7 +132,9 @@ A key can only read, delete and view stats for the links it created. Requests fo
 | Method | Path | Description |
 | --- | --- | --- |
 | `POST` | `/api/v1/links` | Create a short link |
+| `GET` | `/api/v1/links?limit=20&cursor=...` | List your links, newest first |
 | `GET` | `/api/v1/links/{code}` | Get link details |
+| `PATCH` | `/api/v1/links/{code}` | Change the URL or expiry (`"expires_at": null` removes it) |
 | `DELETE` | `/api/v1/links/{code}` | Delete a link |
 | `GET` | `/api/v1/links/{code}/stats?days=30` | Click statistics |
 | `GET` | `/{code}` | Redirect to the original URL |
