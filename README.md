@@ -6,71 +6,106 @@ A URL shortening service written in Go, backed by PostgreSQL.
 
 ## Features
 
-- Random base62 codes from `crypto/rand`, or custom aliases
-- Optional link expiry (`410 Gone` once expired)
+**Links**
+- Random 7 character base62 codes from `crypto/rand`, or custom aliases
+- Optional expiry; expired links return `410 Gone`
 - URL validation: http/https only, no embedded credentials, no private or loopback hosts, no links back to the service itself
-- Click analytics recorded off the request path in batches, with daily counts and top referrers
-- Per-IP rate limiting on link creation, with `RateLimit-*` and `Retry-After` headers. With Redis configured the limit is shared across replicas (GCRA in a Lua script), otherwise an in-process token bucket is used
+
+**Storage and performance**
+- PostgreSQL through pgx, with embedded migrations guarded by an advisory lock
+- Redis read-through cache for redirects, with negative caching and request coalescing
+- Click analytics recorded off the request path and written in batches
+
+**Security**
+- API keys, stored only as SHA-256 hashes, with per-key link ownership
+- Rate limiting on link creation, shared across replicas through Redis (GCRA in a Lua script)
 - `X-Forwarded-For` is only trusted from configured proxies
-- API keys (only a SHA-256 hash is stored) with per-key link ownership; redirects stay public
-- Prometheus metrics on a separate port: request rate and latency per route, cache hit ratio, connection pool usage, dropped clicks
-- Structured JSON logs with request IDs, panic recovery, security headers
-- PostgreSQL storage through pgx, with embedded migrations guarded by an advisory lock
-- Optional Redis read-through cache for redirects, with negative caching and request coalescing
+- Security headers, request body limits, strict JSON decoding
+
+**Operations**
+- Prometheus metrics on a separate port: per-route rate and latency, cache hit ratio, pool usage, dropped clicks
+- Structured JSON logs with request IDs
+- Liveness and readiness probes
 - Graceful shutdown that drains in-flight requests and flushes pending clicks
+
+## Quick start
+
+```sh
+make up        # docker compose: app, PostgreSQL and Redis
+```
+
+```sh
+curl -X POST localhost:8080/api/v1/links \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://go.dev","alias":"golang"}'
+
+curl -i localhost:8080/golang
+curl localhost:8080/api/v1/links/golang/stats
+```
+
+Metrics are on `localhost:9090/metrics`. Stop everything with `make down`.
 
 ## Project layout
 
 ```
 cmd/server            entry point and wiring
 cmd/keyctl            API key management
+internal/analytics    click recorder and statistics
 internal/auth         API key issuing and verification
 internal/cache        Redis cache for link lookups
 internal/config       environment configuration
-internal/shortener    domain model, validation, link service
-internal/analytics    click recorder and statistics
-internal/ratelimit    token bucket limiter
 internal/httpapi      routes, handlers, middleware
 internal/logx         request-scoped logging
 internal/metrics      Prometheus metrics
-internal/storage      storage implementations
+internal/randx        random string generation
+internal/ratelimit    in-memory and Redis rate limiters
+internal/shortener    domain model, validation, link service
+internal/storage      PostgreSQL and in-memory storage
 ```
 
-## Running locally
+## Running without Docker
 
 ```sh
 make run
 ```
 
-The server listens on `:8080` by default. Without `DATABASE_URL` it keeps everything in memory, which is handy for quick experiments.
-
-To use PostgreSQL:
+Without `DATABASE_URL` everything is kept in memory, which is handy for quick experiments. Point it at real services to keep data:
 
 ```sh
-DATABASE_URL=postgres://user:pass@localhost:5432/shortener?sslmode=disable make run
+DATABASE_URL=postgres://user:pass@localhost:5432/shortener?sslmode=disable \
+REDIS_URL=redis://localhost:6379/0 \
+make run
 ```
 
-Migrations in `internal/storage/postgres/migrations` run on startup unless `DATABASE_AUTO_MIGRATE=false`.
-
-With Docker:
-
-```sh
-docker build -t url-shortener .
-docker run --rm -p 8080:8080 url-shortener
-```
+Migrations in `internal/storage/postgres/migrations` run on startup unless `DATABASE_AUTO_MIGRATE=false`. See `.env.example` for a starting point.
 
 ## Development
 
 ```sh
-make test    # tests with the race detector
-TEST_DATABASE_URL=postgres://... TEST_REDIS_URL=redis://localhost:6379/0 make test   # include integration tests
+make test    # unit tests with the race detector
 make lint    # golangci-lint
 make cover   # coverage summary
 ```
 
+Integration tests run when these are set, and are skipped otherwise:
+
+```sh
+TEST_DATABASE_URL=postgres://user:pass@localhost:5432/shortener_test?sslmode=disable \
+TEST_REDIS_URL=redis://localhost:6379/15 \
+make test
+```
+
+CI runs them against PostgreSQL and Redis service containers on the minimum supported Go version and on the latest stable release.
+
 ## Authentication
 
 When `AUTH_ENABLED=true` (the default in production) every `/api/v1` request needs an API key. Keys are managed with `keyctl`, which talks to the same database:
+
+```sh
+docker compose run --rm --entrypoint /keyctl app create -name my-app
+```
+
+or without Docker:
 
 ```sh
 DATABASE_URL=postgres://... go run ./cmd/keyctl create -name my-app
@@ -112,7 +147,15 @@ Errors share one shape:
 
 Redirects use `302 Found` with `Cache-Control: no-store`, so every visit is counted and deleted or expired links stop working right away.
 
-`GET /healthz` and `GET /readyz` are available for liveness and readiness probes.
+`GET /healthz` is the liveness probe. `GET /readyz` also checks PostgreSQL and Redis and returns `503` if either is down.
+
+## Design notes
+
+- **302, not 301.** Browsers cache permanent redirects indefinitely, which would hide clicks from analytics and keep deleted links working.
+- **Clicks never slow down redirects.** They go into a bounded buffer and are written in batches. If the buffer fills up, clicks are dropped and counted in `urlshort_clicks_dropped_total` instead of blocking requests.
+- **The cache fails open.** If Redis is down, lookups go straight to PostgreSQL. The one exception is deleting a link: if the cache entry cannot be removed the request fails, because a stale entry would keep redirecting.
+- **The rate limiter fails open too.** An unavailable limiter backend lets requests through and logs a warning.
+- **Other people's links look missing.** Reading or deleting a link owned by another key returns `404`, not `403`, so keys cannot discover which codes exist.
 
 ## Configuration
 

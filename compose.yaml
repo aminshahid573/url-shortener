@@ -1,0 +1,46 @@
+services:
+  app:
+    build:
+      context: .
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    environment:
+      APP_ENV: development
+      BASE_URL: http://localhost:8080
+      DATABASE_URL: postgres://shortener:shortener@postgres:5432/shortener?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      AUTH_ENABLED: ${AUTH_ENABLED:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: shortener
+      POSTGRES_PASSWORD: shortener
+      POSTGRES_DB: shortener
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shortener -d shortener"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:

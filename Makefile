@@ -2,7 +2,7 @@ PKG     := ./...
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: all build run test cover lint fmt vet tidy clean
+.PHONY: all build run test cover lint fmt vet tidy clean up down
 
 all: fmt vet test build
 
@@ -33,3 +33,9 @@ tidy:
 
 clean:
 	rm -rf bin coverage.out
+
+up:
+	docker compose up --build -d
+
+down:
+	docker compose down
