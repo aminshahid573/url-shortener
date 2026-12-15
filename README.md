@@ -10,6 +10,7 @@ A URL shortening service written in Go, backed by PostgreSQL.
 - Random 7 character base62 codes from `crypto/rand`, or custom aliases
 - Optional expiry; expired links return `410 Gone`
 - Listing with keyset (cursor) pagination, so page 1,000 costs the same as page 1
+- QR codes as PNG or compact SVG, with `ETag` support so clients can cache them
 - Partial updates with `PATCH`, invalidating the cache on every change
 - `Idempotency-Key` support on create endpoints: a retried request gets the original response instead of creating a duplicate, enforced across replicas through Redis
 - Bulk creation of up to 100 links, processed concurrently with a per-item status; the batch is charged against the rate limit per item
@@ -144,6 +145,7 @@ A key can only read, delete and view stats for the links it created. Requests fo
 | `PATCH` | `/api/v1/links/{code}` | Change the URL or expiry (`"expires_at": null` removes it) |
 | `DELETE` | `/api/v1/links/{code}` | Delete a link |
 | `GET` | `/api/v1/links/{code}/stats?days=30` | Click statistics |
+| `GET` | `/api/v1/links/{code}/qr?format=png&size=256` | QR code for the short URL (`png` or `svg`, 64 to 1024 px) |
 | `GET` | `/{code}` | Redirect to the original URL |
 
 ```sh

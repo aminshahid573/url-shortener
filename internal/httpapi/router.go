@@ -79,6 +79,7 @@ func NewRouter(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/links/batch", api(links.createBatch, batchMW...))
 	mux.Handle("GET /api/v1/links", api(links.list))
 	mux.Handle("GET /api/v1/links/{code}", api(links.get))
+	mux.Handle("GET /api/v1/links/{code}/qr", api(links.qr))
 	mux.Handle("PATCH /api/v1/links/{code}", api(links.update))
 	mux.Handle("DELETE /api/v1/links/{code}", api(links.delete))
 	if opts.Stats != nil {
