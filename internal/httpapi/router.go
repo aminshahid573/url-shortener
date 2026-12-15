@@ -91,6 +91,8 @@ func NewRouter(opts Options) http.Handler {
 		mux.Handle("GET /api/v1/links/{code}/stats", api(links.getStats))
 	}
 
+	mux.HandleFunc("GET /api/v1/openapi.yaml", serveOpenAPI)
+
 	mux.HandleFunc("GET /{code}", links.redirect)
 
 	mws := []middleware{requestID}

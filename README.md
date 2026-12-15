@@ -63,6 +63,7 @@ TRACING_ENABLED=true docker compose --profile tracing up --build -d
 ## Project layout
 
 ```
+api                   OpenAPI document
 cmd/server            entry point and wiring
 cmd/keyctl            API key management
 internal/analytics    click recorder and statistics
@@ -143,6 +144,8 @@ curl -H "Authorization: Bearer usk_..." localhost:8080/api/v1/links/golang
 A key can only read, delete and view stats for the links it created. Requests for someone else's link get `404`. Rate limits apply per key for authenticated requests and per IP otherwise.
 
 ## API
+
+The full contract is in [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 3.1), which the server also serves at `/api/v1/openapi.yaml`. A test fails if a route is added without documenting it, and CI lints the document.
 
 | Method | Path | Description |
 | --- | --- | --- |

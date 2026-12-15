@@ -1,0 +1,659 @@
+openapi: 3.1.0
+info:
+  title: url-shortener
+  version: 1.0.0
+  description: |
+    Create, manage and track short links.
+
+    When authentication is enabled, every `/api/v1` request needs an API key
+    sent as `Authorization: Bearer usk_...`. A key can only see and change the
+    links it created; other links answer `404`. Redirects are always public.
+
+    Link creation is rate limited per API key (or per client IP without
+    authentication). Every limited response carries `RateLimit-Limit`,
+    `RateLimit-Remaining` and `RateLimit-Reset`; a `429` also has `Retry-After`.
+
+servers:
+  - url: /
+    description: The host serving this document.
+
+security:
+  - apiKey: []
+
+tags:
+  - name: links
+    description: Create and manage short links.
+  - name: analytics
+    description: Click statistics.
+  - name: redirect
+    description: The public short URLs.
+  - name: health
+    description: Probes and service metadata.
+
+paths:
+  /api/v1/links:
+    post:
+      tags: [links]
+      operationId: createLink
+      summary: Create a short link
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLinkRequest"
+            example:
+              url: https://go.dev
+              alias: golang
+              expires_at: "2027-01-01T00:00:00Z"
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Location:
+              description: URL of the new link resource.
+              schema:
+                type: string
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+            RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Link"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The alias is taken, or a request with the same Idempotency-Key is still running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [links]
+      operationId: listLinks
+      summary: List your links, newest first
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          description: The `next_cursor` from the previous page.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: One page of links.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/links/batch:
+    post:
+      tags: [links]
+      operationId: createLinks
+      summary: Create up to 100 links
+      description: |
+        Items are processed independently. The response is `200` whenever the
+        request itself is valid, with a result for every item in order. The
+        batch costs one unit of rate limit per item.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [links]
+              additionalProperties: false
+              properties:
+                links:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    $ref: "#/components/schemas/CreateLinkRequest"
+      responses:
+        "200":
+          description: Per-item results.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /api/v1/links/{code}:
+    parameters:
+      - $ref: "#/components/parameters/Code"
+    get:
+      tags: [links]
+      operationId: getLink
+      summary: Get a link
+      responses:
+        "200":
+          description: The link.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Link"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [links]
+      operationId: updateLink
+      summary: Change a link's destination or expiry
+      description: 'Omitted fields are left unchanged. `"expires_at": null` removes the expiry.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  maxLength: 2048
+                expires_at:
+                  type: [string, "null"]
+                  format: date-time
+      responses:
+        "200":
+          description: The updated link.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Link"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+    delete:
+      tags: [links]
+      operationId: deleteLink
+      summary: Delete a link and its statistics
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/links/{code}/stats:
+    parameters:
+      - $ref: "#/components/parameters/Code"
+    get:
+      tags: [analytics]
+      operationId: getLinkStats
+      summary: Click statistics
+      description: Crawlers and link preview fetchers are not counted.
+      parameters:
+        - name: days
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 365
+            default: 30
+      responses:
+        "200":
+          description: Statistics, with one entry per day including days without clicks.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Stats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/links/{code}/qr:
+    parameters:
+      - $ref: "#/components/parameters/Code"
+    get:
+      tags: [links]
+      operationId: getLinkQRCode
+      summary: QR code for the short URL
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [png, svg]
+            default: png
+        - name: size
+          in: query
+          description: Width and height in pixels.
+          schema:
+            type: integer
+            minimum: 64
+            maximum: 1024
+            default: 256
+        - name: If-None-Match
+          in: header
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The image.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            image/png:
+              schema:
+                type: string
+                contentMediaType: image/png
+            image/svg+xml:
+              schema:
+                type: string
+        "304":
+          description: Not modified.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/openapi.yaml:
+    get:
+      tags: [health]
+      operationId: getOpenAPI
+      summary: This document
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI description.
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+  /{code}:
+    parameters:
+      - $ref: "#/components/parameters/Code"
+    get:
+      tags: [redirect]
+      operationId: redirect
+      summary: Follow a short link
+      security: []
+      responses:
+        "302":
+          description: Redirect to the destination. Not cacheable, so every visit is counted.
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          description: The link has expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /healthz:
+    get:
+      tags: [health]
+      operationId: liveness
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: The process is running.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: ok
+
+  /readyz:
+    get:
+      tags: [health]
+      operationId: readiness
+      summary: Readiness probe
+      security: []
+      responses:
+        "200":
+          description: All dependencies are reachable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          description: At least one dependency is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: An API key created with `keyctl create`.
+
+  parameters:
+    Code:
+      name: code
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{1,32}$"
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: |
+        Makes the request safe to retry. A repeat with the same key and body
+        returns the stored response; the same key with a different body is
+        rejected with `422`. Keys are kept for 24 hours.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+
+  headers:
+    IdempotentReplayed:
+      description: Present and `true` when the response was replayed for a repeated Idempotency-Key.
+      schema:
+        type: string
+        const: "true"
+    RateLimitLimit:
+      description: Requests allowed per window.
+      schema:
+        type: integer
+    RateLimitRemaining:
+      description: Requests left in the current window.
+      schema:
+        type: integer
+    RateLimitReset:
+      description: Seconds until the quota is full again.
+      schema:
+        type: integer
+
+  responses:
+    BadRequest:
+      description: The request is malformed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing or invalid API key.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: No such link, or it belongs to another API key.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: A request with the same Idempotency-Key is still running.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooLarge:
+      description: The request body is too large.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    UnsupportedMediaType:
+      description: The body is not JSON.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unprocessable:
+      description: The request is well formed but invalid, or an Idempotency-Key was reused with a different body.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooManyRequests:
+      description: Rate limit exceeded.
+      headers:
+        Retry-After:
+          description: Seconds to wait. Absent when the request costs more than the whole quota.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unavailable:
+      description: A dependency needed to honor the Idempotency-Key is down. Retry later.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    CreateLinkRequest:
+      type: object
+      required: [url]
+      additionalProperties: false
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: An http or https URL on a public host.
+        alias:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{3,32}$"
+          description: Custom code. A random 7 character code is used when omitted.
+        expires_at:
+          type: string
+          format: date-time
+
+    Link:
+      type: object
+      required: [code, short_url, url, created_at]
+      properties:
+        code:
+          type: string
+        short_url:
+          type: string
+          format: uri
+        url:
+          type: string
+          format: uri
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+
+    LinkPage:
+      type: object
+      required: [links]
+      properties:
+        links:
+          type: array
+          items:
+            $ref: "#/components/schemas/Link"
+        next_cursor:
+          type: string
+          description: Absent on the last page.
+
+    BatchResult:
+      type: object
+      required: [created, failed, results]
+      properties:
+        created:
+          type: integer
+        failed:
+          type: integer
+        results:
+          type: array
+          items:
+            type: object
+            required: [index, status]
+            properties:
+              index:
+                type: integer
+              status:
+                type: integer
+                description: The status the item would have had as a single request.
+              link:
+                $ref: "#/components/schemas/Link"
+              error:
+                $ref: "#/components/schemas/ErrorDetail"
+
+    Stats:
+      type: object
+      required: [code, total_clicks, daily, top_referrers, devices]
+      properties:
+        code:
+          type: string
+        total_clicks:
+          type: integer
+          format: int64
+        last_clicked_at:
+          type: string
+          format: date-time
+        daily:
+          type: array
+          items:
+            type: object
+            required: [date, clicks]
+            properties:
+              date:
+                type: string
+                format: date
+              clicks:
+                type: integer
+                format: int64
+        top_referrers:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [referrer, clicks]
+            properties:
+              referrer:
+                type: string
+                description: Host of the referring page, or `(direct)`.
+              clicks:
+                type: integer
+                format: int64
+        devices:
+          type: array
+          items:
+            type: object
+            required: [device, clicks]
+            properties:
+              device:
+                type: string
+                enum: [desktop, mobile, tablet, other]
+              clicks:
+                type: integer
+                format: int64
+
+    Readiness:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [ok, unavailable]
+
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          examples: [validation_failed, not_found, alias_taken, rate_limited]
+        message:
+          type: string
+        field:
+          type: string
+          description: The request field the error refers to, for validation errors.
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"

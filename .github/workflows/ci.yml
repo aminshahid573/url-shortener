@@ -74,6 +74,16 @@ jobs:
         env:
           FUZZTIME: 20s
 
+  openapi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Lint OpenAPI document
+        run: npx --yes @redocly/cli@1 lint api/openapi.yaml
+
   lint:
     runs-on: ubuntu-latest
     steps:

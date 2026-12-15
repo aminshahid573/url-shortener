@@ -1,0 +1,9 @@
+extends:
+  - recommended
+
+rules:
+  # No license has been chosen for this project yet.
+  info-license: off
+  # Probes and the redirect legitimately have no 4xx or no 2xx response.
+  operation-4xx-response: off
+  operation-2xx-response: off
