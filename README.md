@@ -10,7 +10,7 @@ A URL shortening service written in Go, backed by PostgreSQL.
 - Optional link expiry (`410 Gone` once expired)
 - URL validation: http/https only, no embedded credentials, no private or loopback hosts, no links back to the service itself
 - Click analytics recorded off the request path in batches, with daily counts and top referrers
-- Per-IP rate limiting on link creation, with `RateLimit-*` and `Retry-After` headers
+- Per-IP rate limiting on link creation, with `RateLimit-*` and `Retry-After` headers. With Redis configured the limit is shared across replicas (GCRA in a Lua script), otherwise an in-process token bucket is used
 - `X-Forwarded-For` is only trusted from configured proxies
 - Structured JSON logs with request IDs, panic recovery, security headers
 - PostgreSQL storage through pgx, with embedded migrations guarded by an advisory lock

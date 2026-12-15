@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/aminshahid573/url-shortener/internal/analytics"
 	"github.com/aminshahid573/url-shortener/internal/cache"
 	"github.com/aminshahid573/url-shortener/internal/config"
@@ -48,19 +50,22 @@ func run() error {
 	}
 	defer store.close()
 
-	var linkRepo shortener.Repository = store.links
+	var rdb *redis.Client
 	if cfg.Redis.URL != "" {
-		rdb, err := openRedis(ctx, cfg.Redis.URL)
+		rdb, err = openRedis(ctx, cfg.Redis.URL)
 		if err != nil {
 			return err
 		}
 		defer rdb.Close()
+		store.checks["redis"] = func(ctx context.Context) error { return rdb.Ping(ctx).Err() }
+	}
 
+	var linkRepo shortener.Repository = store.links
+	if rdb != nil {
 		linkRepo = cache.NewLinks(store.links, rdb, cache.Config{
 			TTL:         cfg.Redis.CacheTTL,
 			NegativeTTL: cfg.Redis.NegativeTTL,
 		}, logger)
-		store.checks["redis"] = func(ctx context.Context) error { return rdb.Ping(ctx).Err() }
 	}
 
 	links := shortener.NewService(
@@ -95,11 +100,11 @@ func run() error {
 	}
 
 	if cfg.RateLimit.Enabled {
-		limiter, err := ratelimit.NewMemory(cfg.RateLimit.Requests, cfg.RateLimit.Window)
+		limiter, closeLimiter, err := newLimiter(cfg.RateLimit, rdb)
 		if err != nil {
 			return fmt.Errorf("rate limiter: %w", err)
 		}
-		defer limiter.Close()
+		defer closeLimiter()
 		routerOpts.CreateLimiter = limiter
 	}
 
@@ -139,6 +144,20 @@ func run() error {
 	}
 	logger.Info("server stopped")
 	return nil
+}
+
+// newLimiter shares limits through Redis when it is available, so that every
+// replica enforces the same quota. Otherwise each process limits on its own.
+func newLimiter(cfg config.RateLimit, rdb *redis.Client) (ratelimit.Limiter, func(), error) {
+	if rdb != nil {
+		l, err := ratelimit.NewRedis(rdb, cfg.Requests, cfg.Window, "")
+		return l, func() {}, err
+	}
+	l, err := ratelimit.NewMemory(cfg.Requests, cfg.Window)
+	if err != nil {
+		return nil, nil, err
+	}
+	return l, l.Close, nil
 }
 
 func newLogger(cfg config.Log) *slog.Logger {
