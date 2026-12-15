@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/aminshahid573/url-shortener/internal/config"
 	"github.com/aminshahid573/url-shortener/internal/httpapi"
+	"github.com/aminshahid573/url-shortener/internal/logx"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
 	"github.com/aminshahid573/url-shortener/internal/storage/memory"
 )
@@ -47,6 +49,7 @@ func run() error {
 		Links:   links,
 		BaseURL: cfg.BaseURL,
 		Logger:  logger,
+		HSTS:    cfg.IsProduction() && strings.HasPrefix(cfg.BaseURL, "https://"),
 	})
 
 	srv := &http.Server{
@@ -88,7 +91,7 @@ func run() error {
 func newLogger(cfg config.Log) *slog.Logger {
 	opts := &slog.HandlerOptions{Level: cfg.Level}
 	if cfg.Format == "text" {
-		return slog.New(slog.NewTextHandler(os.Stdout, opts))
+		return slog.New(logx.NewContextHandler(slog.NewTextHandler(os.Stdout, opts)))
 	}
-	return slog.New(slog.NewJSONHandler(os.Stdout, opts))
+	return slog.New(logx.NewContextHandler(slog.NewJSONHandler(os.Stdout, opts)))
 }

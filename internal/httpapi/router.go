@@ -11,6 +11,8 @@ type Options struct {
 	BaseURL string
 	Logger  *slog.Logger
 	Checks  map[string]Check
+	// HSTS enables the Strict-Transport-Security header. Only turn it on behind TLS.
+	HSTS bool
 }
 
 func NewRouter(opts Options) http.Handler {
@@ -32,5 +34,10 @@ func NewRouter(opts Options) http.Handler {
 
 	mux.HandleFunc("GET /{code}", links.redirect)
 
-	return mux
+	return chain(mux,
+		requestID,
+		accessLog(logger),
+		recoverer(logger),
+		securityHeaders(opts.HSTS),
+	)
 }
