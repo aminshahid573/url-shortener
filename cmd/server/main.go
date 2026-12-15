@@ -59,7 +59,7 @@ func run() error {
 
 	var rdb *redis.Client
 	if cfg.Redis.URL != "" {
-		rdb, err = openRedis(ctx, cfg.Redis.URL)
+		rdb, err = openRedis(ctx, cfg.Redis.URL, reg, logger)
 		if err != nil {
 			return err
 		}

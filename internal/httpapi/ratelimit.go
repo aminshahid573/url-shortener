@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aminshahid573/url-shortener/internal/auth"
+	"github.com/aminshahid573/url-shortener/internal/breaker"
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 )
 
@@ -36,7 +38,10 @@ func (g *limitGate) admit(w http.ResponseWriter, r *http.Request, cost int) bool
 
 	d, err := g.limiter.Allow(r.Context(), key, cost)
 	if err != nil {
-		g.logger.WarnContext(r.Context(), "rate limiter unavailable", "err", err)
+		// An open breaker has already been logged when it tripped.
+		if !errors.Is(err, breaker.ErrOpen) {
+			g.logger.WarnContext(r.Context(), "rate limiter unavailable", "err", err)
+		}
 		return true
 	}
 

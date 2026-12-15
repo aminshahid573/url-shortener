@@ -2,6 +2,7 @@ package clickstream
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/aminshahid573/url-shortener/internal/analytics"
+	"github.com/aminshahid573/url-shortener/internal/breaker"
 )
 
 type ProducerConfig struct {
@@ -172,7 +174,11 @@ func (p *Producer) send(batch []analytics.Click) {
 		return
 	}
 
-	p.logger.Warn("click stream unavailable, writing directly", "count", len(batch), "err", err)
+	level := slog.LevelWarn
+	if errors.Is(err, breaker.ErrOpen) {
+		level = slog.LevelDebug
+	}
+	p.logger.Log(ctx, level, "click stream unavailable, writing directly", "count", len(batch), "err", err)
 	p.fallbacks.Add(int64(len(batch)))
 	if err := p.fallback.SaveClicks(ctx, batch); err != nil {
 		p.logger.Error("save clicks directly", "count", len(batch), "err", err)

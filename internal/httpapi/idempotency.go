@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/aminshahid573/url-shortener/internal/breaker"
 	"github.com/aminshahid573/url-shortener/internal/idempotency"
 )
 
@@ -59,7 +60,9 @@ func idempotent(store idempotency.Store, logger *slog.Logger) middleware {
 			if err != nil {
 				// Without the store we cannot promise exactly-once, and running
 				// the request anyway could create duplicates.
-				logger.ErrorContext(r.Context(), "idempotency store unavailable", "err", err)
+				if !errors.Is(err, breaker.ErrOpen) {
+					logger.ErrorContext(r.Context(), "idempotency store unavailable", "err", err)
+				}
 				writeError(w, http.StatusServiceUnavailable, "unavailable", "idempotency check failed, retry later")
 				return
 			}

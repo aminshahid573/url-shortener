@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/aminshahid573/url-shortener/internal/breaker"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
 )
 
@@ -115,7 +116,9 @@ func (c *Links) lookup(ctx context.Context, code string) (link shortener.Link, h
 	}
 	if err != nil {
 		c.lookups.WithLabelValues("error").Inc()
-		c.logger.WarnContext(ctx, "cache read failed", "err", err)
+		if !errors.Is(err, breaker.ErrOpen) {
+			c.logger.WarnContext(ctx, "cache read failed", "err", err)
+		}
 		return shortener.Link{}, false, nil
 	}
 	c.lookups.WithLabelValues("hit").Inc()
@@ -161,7 +164,7 @@ func (c *Links) store(ctx context.Context, link shortener.Link) {
 }
 
 func (c *Links) set(ctx context.Context, code, value string, ttl time.Duration) {
-	if err := c.rdb.Set(ctx, c.key(code), value, ttl).Err(); err != nil {
+	if err := c.rdb.Set(ctx, c.key(code), value, ttl).Err(); err != nil && !errors.Is(err, breaker.ErrOpen) {
 		c.logger.WarnContext(ctx, "cache write failed", "err", err)
 	}
 }
