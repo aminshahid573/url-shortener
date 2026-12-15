@@ -18,7 +18,7 @@ A URL shortening service written in Go, backed by PostgreSQL.
 **Storage and performance**
 - PostgreSQL through pgx, with embedded migrations guarded by an advisory lock
 - Redis read-through cache for redirects, with negative caching and request coalescing
-- Click analytics recorded off the request path and written in batches
+- Click analytics recorded off the request path. With Redis, clicks travel through a Redis Stream with a consumer group shared by all replicas: they survive crashes and database outages, stalled batches are taken over by other replicas, and every click is counted exactly once
 - Crawlers and link preview fetchers (Slack, WhatsApp, Facebook and so on) are filtered out, and clicks are broken down by device
 - Rollup tables updated in the same statement as each insert, so stats for a link with millions of clicks are a handful of index lookups
 
@@ -58,6 +58,7 @@ cmd/server            entry point and wiring
 cmd/keyctl            API key management
 internal/analytics    click recorder and statistics
 internal/auth         API key issuing and verification
+internal/clickstream  Redis Streams click pipeline
 internal/cache        Redis cache for link lookups
 internal/config       environment configuration
 internal/httpapi      routes, handlers, middleware
@@ -183,7 +184,8 @@ Redirects use `302 Found` with `Cache-Control: no-store`, so every visit is coun
 ## Design notes
 
 - **302, not 301.** Browsers cache permanent redirects indefinitely, which would hide clicks from analytics and keep deleted links working.
-- **Clicks never slow down redirects.** They go into a bounded buffer and are written in batches. If the buffer fills up, clicks are dropped and counted in `urlshort_clicks_dropped_total` instead of blocking requests.
+- **Clicks never slow down redirects.** They go into a bounded buffer and leave in pipelined batches. If the buffer fills up, clicks are dropped and counted in `urlshort_clicks_dropped_total` instead of blocking requests.
+- **At-least-once delivery, exactly-once counting.** The producer gives every click an event ID before it leaves the process. Consumers acknowledge stream entries only after they are stored, and entries left unacknowledged by a crashed replica are claimed by another one with `XAUTOCLAIM`. Redelivery is harmless because the clicks table has a unique index on the event ID and the rollups only count rows that were actually inserted. If Redis is down, the producer writes straight to PostgreSQL with the same IDs. Entries that cannot be decoded go to a dead-letter stream instead of blocking the group.
 - **The cache fails open.** If Redis is down, lookups go straight to PostgreSQL. The one exception is deleting a link: if the cache entry cannot be removed the request fails, because a stale entry would keep redirecting.
 - **The rate limiter fails open too.** An unavailable limiter backend lets requests through and logs a warning.
 - **Rollups instead of scans.** Totals, daily counts, referrers and devices live in small aggregate tables that are upserted together with the raw clicks in one statement, so they cannot drift apart. Each upsert sorts its rows so concurrent writers lock them in the same order and never deadlock.

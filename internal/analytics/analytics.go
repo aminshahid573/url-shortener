@@ -8,6 +8,10 @@ import (
 
 // Click is a single visit to a short link. Client IPs are deliberately not kept.
 type Click struct {
+	// ID identifies a click delivered through a queue. Stores skip clicks
+	// whose ID they have already saved, so redelivery is harmless. Empty
+	// for clicks that are not deduplicated.
+	ID   string
 	Code string
 	At   time.Time
 	// Referrer is the host of the referring page, or empty for direct visits.

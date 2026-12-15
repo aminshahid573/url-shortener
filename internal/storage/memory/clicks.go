@@ -22,10 +22,11 @@ type linkClicks struct {
 type ClickStore struct {
 	mu    sync.RWMutex
 	links map[string]*linkClicks
+	seen  map[string]struct{}
 }
 
 func NewClickStore() *ClickStore {
-	return &ClickStore{links: make(map[string]*linkClicks)}
+	return &ClickStore{links: make(map[string]*linkClicks), seen: make(map[string]struct{})}
 }
 
 func (s *ClickStore) SaveClicks(_ context.Context, clicks []analytics.Click) error {
@@ -33,6 +34,12 @@ func (s *ClickStore) SaveClicks(_ context.Context, clicks []analytics.Click) err
 	defer s.mu.Unlock()
 
 	for _, c := range clicks {
+		if c.ID != "" {
+			if _, dup := s.seen[c.ID]; dup {
+				continue
+			}
+			s.seen[c.ID] = struct{}{}
+		}
 		lc, ok := s.links[c.Code]
 		if !ok {
 			lc = &linkClicks{

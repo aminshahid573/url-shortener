@@ -405,3 +405,34 @@ func TestRollupsUnderConcurrentWriters(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveClicksDeduplicatesByEventID(t *testing.T) {
+	pool := testPool(t)
+	links := NewLinkStore(pool)
+	clicks := NewClickStore(pool)
+	ctx := context.Background()
+
+	if err := links.Create(ctx, shortener.Link{Code: "once", URL: "https://example.com", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	batch := []analytics.Click{
+		{ID: "evt-1", Code: "once", At: at},
+		{ID: "evt-2", Code: "once", At: at},
+		{Code: "once", At: at},
+	}
+	for range 3 {
+		if err := clicks.SaveClicks(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s, err := clicks.Stats(ctx, "once", at.AddDate(0, 0, -1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two clicks with IDs are stored once; the one without an ID each time.
+	if s.Total != 5 {
+		t.Fatalf("Total = %d, want 5", s.Total)
+	}
+}

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/aminshahid573/url-shortener/internal/analytics"
@@ -86,31 +85,13 @@ func run() error {
 		shortener.WithBlockedHosts(cfg.BaseHost()),
 	)
 
-	recorder := analytics.NewRecorder(store.clicks, analytics.RecorderConfig{
-		BufferSize:    cfg.Analytics.BufferSize,
-		BatchSize:     cfg.Analytics.BatchSize,
-		FlushInterval: cfg.Analytics.FlushInterval,
-	}, logger)
-	reg.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
-		Namespace: "urlshort",
-		Name:      "clicks_dropped_total",
-		Help:      "Clicks discarded because the analytics buffer was full.",
-	}, func() float64 { return float64(recorder.Dropped()) }))
-	reg.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
-		Namespace: "urlshort",
-		Name:      "bot_clicks_total",
-		Help:      "Redirects served to crawlers and link preview fetchers, which are not counted as clicks.",
-	}, func() float64 { return float64(recorder.Bots()) }))
-
+	recorder, stopClicks, err := startClickPipeline(cfg, store.clicks, rdb, reg, logger)
+	if err != nil {
+		return err
+	}
 	// Deferred before the server starts, so it runs after the server has
 	// stopped and no more clicks can arrive.
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
-		defer cancel()
-		if err := recorder.Close(ctx); err != nil {
-			logger.Error("flush pending clicks", "err", err, "dropped", recorder.Dropped())
-		}
-	}()
+	defer stopClicks()
 
 	routerOpts := httpapi.Options{
 		Links:          links,

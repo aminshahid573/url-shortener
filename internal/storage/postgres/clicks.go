@@ -23,19 +23,22 @@ func NewClickStore(pool *pgxpool.Pool) *ClickStore {
 // insertClicks stores raw clicks and folds them into the rollup tables in a
 // single statement, so the aggregates can never drift from the raw data.
 //
-// Clicks for links that no longer exist are skipped. Each upsert sorts its
+// Clicks for links that no longer exist are skipped, and so are clicks whose
+// event ID was already stored; the rollups only count rows that were actually
+// inserted, so a redelivered batch changes nothing. Each upsert sorts its
 // rows by key so concurrent writers lock rows in the same order and cannot
 // deadlock each other.
 const insertClicks = `
 WITH input AS (
-	SELECT * FROM unnest($1::text[], $2::timestamptz[], $3::text[], $4::text[])
-		AS c (code, clicked_at, referrer, device)
+	SELECT * FROM unnest($1::text[], $2::timestamptz[], $3::text[], $4::text[], $5::text[])
+		AS c (code, clicked_at, referrer, device, event_id)
 ),
 inserted AS (
-	INSERT INTO clicks (code, clicked_at, referrer, device)
-	SELECT i.code, i.clicked_at, i.referrer, i.device
+	INSERT INTO clicks (code, clicked_at, referrer, device, event_id)
+	SELECT i.code, i.clicked_at, i.referrer, i.device, i.event_id
 	FROM input i
 	WHERE EXISTS (SELECT 1 FROM links l WHERE l.code = i.code)
+	ON CONFLICT (event_id) DO NOTHING
 	RETURNING code, clicked_at, referrer, device
 ),
 totals AS (
@@ -72,17 +75,21 @@ func (s *ClickStore) SaveClicks(ctx context.Context, clicks []analytics.Click) e
 	times := make([]time.Time, len(clicks))
 	refs := make([]string, len(clicks))
 	devices := make([]string, len(clicks))
+	ids := make([]*string, len(clicks))
 	for i, c := range clicks {
 		device := c.Device
 		if device == "" {
 			device = analytics.DeviceOther
 		}
 		codes[i], times[i], refs[i], devices[i] = c.Code, c.At, c.Referrer, device
+		if c.ID != "" {
+			ids[i] = &clicks[i].ID
+		}
 	}
 
 	insert := func() error {
 		var n int64
-		return s.pool.QueryRow(ctx, insertClicks, codes, times, refs, devices).Scan(&n)
+		return s.pool.QueryRow(ctx, insertClicks, codes, times, refs, devices, ids).Scan(&n)
 	}
 
 	// A link deleted between the existence check and the foreign key check
