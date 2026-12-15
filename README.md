@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/aminshahid573/url-shortener/actions/workflows/ci.yml/badge.svg)](https://github.com/aminshahid573/url-shortener/actions/workflows/ci.yml)
 
-A URL shortening service written in Go, backed by PostgreSQL.
+A URL shortening service written in Go (1.26+), backed by PostgreSQL.
 
 ## Features
 
