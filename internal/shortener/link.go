@@ -1,0 +1,40 @@
+// Package shortener contains the core link shortening logic.
+package shortener
+
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+type Link struct {
+	Code      string
+	URL       string
+	CreatedAt time.Time
+	// ExpiresAt is zero when the link never expires.
+	ExpiresAt time.Time
+}
+
+func (l Link) Expired(now time.Time) bool {
+	return !l.ExpiresAt.IsZero() && !now.Before(l.ExpiresAt)
+}
+
+var (
+	ErrNotFound  = errors.New("link not found")
+	ErrCodeTaken = errors.New("short code already in use")
+	ErrExpired   = errors.New("link has expired")
+)
+
+// ValidationError describes invalid input for a single field.
+type ValidationError struct {
+	Field   string
+	Message string
+}
+
+func (e *ValidationError) Error() string {
+	return fmt.Sprintf("%s: %s", e.Field, e.Message)
+}
+
+func invalid(field, msg string) error {
+	return &ValidationError{Field: field, Message: msg}
+}

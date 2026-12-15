@@ -1,0 +1,140 @@
+package shortener
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Repository persists links. Create must return ErrCodeTaken when the code
+// already exists, and Get and Delete must return ErrNotFound for unknown codes.
+type Repository interface {
+	Create(ctx context.Context, link Link) error
+	Get(ctx context.Context, code string) (Link, error)
+	Delete(ctx context.Context, code string) error
+}
+
+type CreateParams struct {
+	URL       string
+	Alias     string
+	ExpiresAt time.Time
+}
+
+type Service struct {
+	repo         Repository
+	codes        CodeGenerator
+	now          func() time.Time
+	blockedHosts map[string]struct{}
+	maxAttempts  int
+}
+
+type Option func(*Service)
+
+// WithClock overrides the time source, mainly for tests.
+func WithClock(now func() time.Time) Option {
+	return func(s *Service) { s.now = now }
+}
+
+// WithCodeGenerator replaces the default random code generator.
+func WithCodeGenerator(g CodeGenerator) Option {
+	return func(s *Service) { s.codes = g }
+}
+
+// WithBlockedHosts prevents links to the given hosts, typically the service's own host.
+func WithBlockedHosts(hosts ...string) Option {
+	return func(s *Service) {
+		for _, h := range hosts {
+			s.blockedHosts[strings.ToLower(h)] = struct{}{}
+		}
+	}
+}
+
+const defaultCodeLength = 7
+
+func NewService(repo Repository, opts ...Option) *Service {
+	s := &Service{
+		repo:         repo,
+		codes:        RandomCode{Length: defaultCodeLength},
+		now:          time.Now,
+		blockedHosts: make(map[string]struct{}),
+		maxAttempts:  5,
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
+
+func (s *Service) Create(ctx context.Context, p CreateParams) (Link, error) {
+	dest, err := normalizeURL(p.URL, s.blockedHosts)
+	if err != nil {
+		return Link{}, err
+	}
+
+	now := s.now().UTC()
+	if !p.ExpiresAt.IsZero() && !p.ExpiresAt.After(now) {
+		return Link{}, invalid("expires_at", "must be in the future")
+	}
+
+	link := Link{
+		URL:       dest,
+		CreatedAt: now,
+		ExpiresAt: p.ExpiresAt.UTC(),
+	}
+
+	if p.Alias != "" {
+		if err := validateAlias(p.Alias); err != nil {
+			return Link{}, err
+		}
+		link.Code = p.Alias
+		if err := s.repo.Create(ctx, link); err != nil {
+			return Link{}, err
+		}
+		return link, nil
+	}
+
+	for range s.maxAttempts {
+		code, err := s.codes.Generate()
+		if err != nil {
+			return Link{}, err
+		}
+		link.Code = code
+		err = s.repo.Create(ctx, link)
+		if err == nil {
+			return link, nil
+		}
+		if !errors.Is(err, ErrCodeTaken) {
+			return Link{}, err
+		}
+	}
+	return Link{}, fmt.Errorf("generate unique code after %d attempts: %w", s.maxAttempts, ErrCodeTaken)
+}
+
+// Get returns a link regardless of whether it has expired.
+func (s *Service) Get(ctx context.Context, code string) (Link, error) {
+	if !ValidCode(code) {
+		return Link{}, ErrNotFound
+	}
+	return s.repo.Get(ctx, code)
+}
+
+// Resolve returns the link for a redirect. Expired links yield ErrExpired.
+func (s *Service) Resolve(ctx context.Context, code string) (Link, error) {
+	link, err := s.Get(ctx, code)
+	if err != nil {
+		return Link{}, err
+	}
+	if link.Expired(s.now()) {
+		return Link{}, ErrExpired
+	}
+	return link, nil
+}
+
+func (s *Service) Delete(ctx context.Context, code string) error {
+	if !ValidCode(code) {
+		return ErrNotFound
+	}
+	return s.repo.Delete(ctx, code)
+}
