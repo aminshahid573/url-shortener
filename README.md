@@ -14,6 +14,7 @@ A URL shortening service written in Go, backed by PostgreSQL.
 - `X-Forwarded-For` is only trusted from configured proxies
 - Structured JSON logs with request IDs, panic recovery, security headers
 - PostgreSQL storage through pgx, with embedded migrations guarded by an advisory lock
+- Optional Redis read-through cache for redirects, with negative caching and request coalescing
 - Graceful shutdown that drains in-flight requests and flushes pending clicks
 
 ## Project layout
@@ -56,7 +57,7 @@ docker run --rm -p 8080:8080 url-shortener
 
 ```sh
 make test    # tests with the race detector
-TEST_DATABASE_URL=postgres://... make test   # include PostgreSQL integration tests
+TEST_DATABASE_URL=postgres://... TEST_REDIS_URL=redis://localhost:6379/0 make test   # include integration tests
 make lint    # golangci-lint
 make cover   # coverage summary
 ```
@@ -113,3 +114,6 @@ Redirects use `302 Found` with `Cache-Control: no-store`, so every visit is coun
 | `DATABASE_URL` | | PostgreSQL connection string, required when `APP_ENV=production` |
 | `DATABASE_MAX_CONNS` | `10` | Connection pool size |
 | `DATABASE_AUTO_MIGRATE` | `true` | Apply migrations on startup |
+| `REDIS_URL` | | Enables the Redis cache, e.g. `redis://localhost:6379/0` |
+| `CACHE_TTL` | `1h` | How long a link stays cached (capped at its expiry) |
+| `CACHE_NEGATIVE_TTL` | `30s` | How long unknown codes are cached as missing |

@@ -21,6 +21,7 @@ type Config struct {
 	RateLimit RateLimit
 	Analytics Analytics
 	Database  Database
+	Redis     Redis
 }
 
 type HTTP struct {
@@ -45,6 +46,13 @@ type Database struct {
 	URL         string
 	MaxConns    int
 	AutoMigrate bool
+}
+
+type Redis struct {
+	// URL is a redis:// or rediss:// URL. When empty, caching is disabled.
+	URL         string
+	CacheTTL    time.Duration
+	NegativeTTL time.Duration
 }
 
 type Analytics struct {
@@ -91,6 +99,11 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			URL:         p.string("DATABASE_URL", ""),
 			MaxConns:    p.int("DATABASE_MAX_CONNS", 10),
 			AutoMigrate: p.bool("DATABASE_AUTO_MIGRATE", true),
+		},
+		Redis: Redis{
+			URL:         p.string("REDIS_URL", ""),
+			CacheTTL:    p.duration("CACHE_TTL", time.Hour),
+			NegativeTTL: p.duration("CACHE_NEGATIVE_TTL", 30*time.Second),
 		},
 		Analytics: Analytics{
 			BufferSize:    p.int("ANALYTICS_BUFFER_SIZE", 10_000),

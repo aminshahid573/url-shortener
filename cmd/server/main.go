@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/aminshahid573/url-shortener/internal/analytics"
+	"github.com/aminshahid573/url-shortener/internal/cache"
 	"github.com/aminshahid573/url-shortener/internal/config"
 	"github.com/aminshahid573/url-shortener/internal/httpapi"
 	"github.com/aminshahid573/url-shortener/internal/logx"
@@ -47,8 +48,23 @@ func run() error {
 	}
 	defer store.close()
 
+	var linkRepo shortener.Repository = store.links
+	if cfg.Redis.URL != "" {
+		rdb, err := openRedis(ctx, cfg.Redis.URL)
+		if err != nil {
+			return err
+		}
+		defer rdb.Close()
+
+		linkRepo = cache.NewLinks(store.links, rdb, cache.Config{
+			TTL:         cfg.Redis.CacheTTL,
+			NegativeTTL: cfg.Redis.NegativeTTL,
+		}, logger)
+		store.checks["redis"] = func(ctx context.Context) error { return rdb.Ping(ctx).Err() }
+	}
+
 	links := shortener.NewService(
-		store.links,
+		linkRepo,
 		shortener.WithBlockedHosts(cfg.BaseHost()),
 	)
 

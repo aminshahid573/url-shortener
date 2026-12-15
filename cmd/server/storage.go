@@ -26,6 +26,7 @@ func openStorage(ctx context.Context, cfg config.Database, logger *slog.Logger) 
 		return &storage{
 			links:  memory.NewLinkStore(),
 			clicks: memory.NewClickStore(),
+			checks: map[string]httpapi.Check{},
 			close:  func() {},
 		}, nil
 	}
