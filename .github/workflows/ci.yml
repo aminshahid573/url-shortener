@@ -84,6 +84,26 @@ jobs:
       - name: Lint OpenAPI document
         run: npx --yes @redocly/cli@1 lint api/openapi.yaml
 
+  kubernetes:
+    runs-on: ubuntu-latest
+    env:
+      KUBECONFORM_VERSION: v0.6.7
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kubeconform
+        run: |
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz -C /usr/local/bin kubeconform
+      - name: Validate manifests
+        run: |
+          for overlay in deploy/k8s/overlays/*/; do
+            echo "==> $overlay"
+            kubectl kustomize "$overlay" | kubeconform -strict -summary \
+              -kubernetes-version 1.31.0 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          done
+
   lint:
     runs-on: ubuntu-latest
     steps:

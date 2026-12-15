@@ -2,7 +2,7 @@ PKG     := ./...
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: all build run test cover bench fuzz lint fmt vet tidy clean up down
+.PHONY: all build run test cover bench fuzz lint fmt vet tidy clean up down k8s
 
 all: fmt vet test build
 
@@ -45,3 +45,9 @@ up:
 
 down:
 	docker compose down
+
+k8s:
+	@for overlay in deploy/k8s/overlays/*/; do \
+		echo "==> $$overlay"; \
+		kustomize build "$$overlay" | kubeconform -strict -summary -kubernetes-version 1.31.0 -ignore-missing-schemas; \
+	done

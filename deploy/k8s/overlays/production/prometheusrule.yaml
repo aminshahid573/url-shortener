@@ -1,0 +1,51 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: url-shortener
+spec:
+  groups:
+    - name: url-shortener
+      rules:
+        - alert: UrlShortenerHighErrorRate
+          expr: |
+            sum(rate(urlshort_http_requests_total{code=~"5.."}[5m]))
+              / sum(rate(urlshort_http_requests_total[5m])) > 0.01
+          for: 10m
+          labels:
+            severity: page
+          annotations:
+            summary: More than 1% of requests are failing with 5xx.
+
+        - alert: UrlShortenerSlowRedirects
+          expr: |
+            histogram_quantile(0.99,
+              sum by (le) (rate(urlshort_http_request_duration_seconds_bucket{route="GET /{code}"}[5m]))
+            ) > 0.1
+          for: 10m
+          labels:
+            severity: page
+          annotations:
+            summary: p99 redirect latency is above 100ms.
+
+        - alert: UrlShortenerRedisBreakerOpen
+          expr: max(urlshort_redis_breaker_state) == 2
+          for: 2m
+          labels:
+            severity: warn
+          annotations:
+            summary: The Redis circuit breaker is open; caching and shared rate limits are off.
+
+        - alert: UrlShortenerClickBacklog
+          expr: max(urlshort_click_stream_length) > 100000
+          for: 15m
+          labels:
+            severity: warn
+          annotations:
+            summary: Clicks are piling up in the stream faster than they are stored.
+
+        - alert: UrlShortenerClicksDropped
+          expr: sum(increase(urlshort_clicks_dropped_total[15m])) > 0
+          labels:
+            severity: warn
+          annotations:
+            summary: Clicks were dropped because an in-memory buffer was full.

@@ -81,6 +81,30 @@ internal/storage      PostgreSQL and in-memory storage
 internal/tracing      OpenTelemetry setup and Redis spans
 ```
 
+## Kubernetes
+
+Manifests live in `deploy/k8s` as a Kustomize base with two overlays:
+
+- `overlays/dev` runs everything, including throwaway PostgreSQL and Redis, on a local cluster:
+
+  ```sh
+  kubectl apply -k deploy/k8s/overlays/dev
+  kubectl -n url-shortener-dev port-forward svc/url-shortener 8080:80
+  ```
+
+- `overlays/production` expects managed PostgreSQL and Redis, with their URLs in a secret created outside of git (see the comment at the top of its `kustomization.yaml`). It adds TLS ingress, a `ServiceMonitor` and alerting rules.
+
+What the base takes care of:
+
+- Migrations run in an init container (`server migrate`); pods starting together queue on a PostgreSQL advisory lock
+- Zero-downtime rollouts: `maxUnavailable: 0`, readiness on `/readyz`, and a `preStop` pause so load balancers stop routing to a pod before it drains
+- Autoscaling on CPU from 3 to 20 replicas with a slow scale-down, a `PodDisruptionBudget`, and spreading across zones and nodes
+- Restricted Pod Security: non-root, read-only root filesystem, all capabilities dropped, no service account token
+- `GOMEMLIMIT` and `GOMAXPROCS` derived from the container limits
+- A `NetworkPolicy` that only admits traffic from the ingress controller and Prometheus
+
+CI renders both overlays and validates them with kubeconform, including the Prometheus Operator CRDs.
+
 ## Running without Docker
 
 ```sh

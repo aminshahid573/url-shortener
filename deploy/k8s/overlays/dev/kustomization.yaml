@@ -1,0 +1,72 @@
+# Everything needed to try the service on a local cluster (kind, minikube,
+# k3d), including throwaway PostgreSQL and Redis:
+#
+#   kubectl apply -k deploy/k8s/overlays/dev
+#   kubectl -n url-shortener-dev port-forward svc/url-shortener 8080:80
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: url-shortener-dev
+
+resources:
+  - namespace.yaml
+  - ../../base
+  - postgres.yaml
+  - redis.yaml
+
+secretGenerator:
+  - name: url-shortener
+    literals:
+      - DATABASE_URL=postgres://shortener:shortener@postgres:5432/shortener?sslmode=disable
+      - REDIS_URL=redis://redis:6379/0
+  - name: postgres
+    literals:
+      - POSTGRES_USER=shortener
+      - POSTGRES_PASSWORD=shortener
+      - POSTGRES_DB=shortener
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: url-shortener
+    patch: |-
+      - op: replace
+        path: /data/APP_ENV
+        value: development
+      - op: replace
+        path: /data/BASE_URL
+        value: http://localhost:8080
+      - op: replace
+        path: /data/AUTH_ENABLED
+        value: "false"
+      - op: replace
+        path: /data/LOG_LEVEL
+        value: debug
+  - target:
+      kind: Deployment
+      name: url-shortener
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: url-shortener
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 3
+  # Local clusters rarely run an ingress controller in the expected namespace,
+  # and port-forwarding should just work.
+  - target:
+      kind: NetworkPolicy
+      name: url-shortener
+    patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: url-shortener

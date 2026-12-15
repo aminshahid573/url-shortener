@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -23,17 +24,69 @@ import (
 	"github.com/aminshahid573/url-shortener/internal/metrics"
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
+	"github.com/aminshahid573/url-shortener/internal/storage/postgres"
 	"github.com/aminshahid573/url-shortener/internal/tracing"
 )
 
 // version is set at build time with -ldflags.
 var version = "dev"
 
+// Usage:
+//
+//	server           run the HTTP server
+//	server migrate   apply database migrations and exit
+//	server version   print the version and exit
 func main() {
-	if err := run(); err != nil {
-		slog.Error("server exited", "err", err)
+	cmd := "serve"
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
+	}
+
+	var err error
+	switch cmd {
+	case "serve":
+		err = run()
+	case "migrate":
+		err = migrate()
+	case "version":
+		fmt.Println(version)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q, expected serve, migrate or version\n", cmd)
+		os.Exit(2)
+	}
+	if err != nil {
+		slog.Error("exited with error", "command", cmd, "err", err)
 		os.Exit(1)
 	}
+}
+
+// migrate applies pending migrations. It is meant to run as an init container
+// or job before new code starts; the advisory lock in postgres.Migrate makes
+// it safe for several pods to run it at once.
+func migrate() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.Database.URL == "" {
+		return errors.New("DATABASE_URL is not set")
+	}
+	logger := newLogger(cfg.Log)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := postgres.Connect(ctx, postgres.PoolConfig{URL: cfg.Database.URL, MaxConns: 2})
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	if err := postgres.Migrate(ctx, pool, logger); err != nil {
+		return err
+	}
+	logger.Info("migrations up to date")
+	return nil
 }
 
 func run() error {

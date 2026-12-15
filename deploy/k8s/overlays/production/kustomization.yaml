@@ -1,0 +1,41 @@
+# Production deployment. The database and Redis are expected to be managed
+# services; their URLs come from a secret created outside of git:
+#
+#   kubectl -n url-shortener create secret generic url-shortener \
+#     --from-literal=DATABASE_URL='postgres://...' \
+#     --from-literal=REDIS_URL='rediss://...'
+#
+#   kubectl apply -k deploy/k8s/overlays/production
+#
+# ServiceMonitor and PrometheusRule need the Prometheus Operator CRDs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: url-shortener
+
+resources:
+  - namespace.yaml
+  - ../../base
+  - ingress.yaml
+  - servicemonitor.yaml
+  - prometheusrule.yaml
+
+images:
+  # Pin a release. The base already maps the image name to GHCR.
+  - name: ghcr.io/aminshahid573/url-shortener
+    newTag: v1.0.0
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: url-shortener
+    patch: |-
+      - op: replace
+        path: /data/BASE_URL
+        value: https://sho.rt
+      - op: add
+        path: /data/OTEL_EXPORTER_OTLP_ENDPOINT
+        value: http://otel-collector.monitoring:4318
+      - op: add
+        path: /data/TRACING_SAMPLE_RATIO
+        value: "0.05"
