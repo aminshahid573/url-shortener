@@ -1,0 +1,9 @@
+# Copy to backend.hcl and run: terraform init -backend-config=backend.hcl
+#
+# The state holds the Valkey auth token, so the bucket must be private,
+# versioned and encrypted.
+bucket       = "my-terraform-state"
+key          = "url-shortener/production.tfstate"
+region       = "eu-west-1"
+encrypt      = true
+use_lockfile = true

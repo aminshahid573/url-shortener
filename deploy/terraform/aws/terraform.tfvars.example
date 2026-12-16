@@ -1,0 +1,5 @@
+region      = "eu-west-1"
+environment = "production"
+
+# Your office or VPN egress addresses. The API is not reachable from anywhere else.
+cluster_endpoint_public_access_cidrs = ["203.0.113.0/24"]
