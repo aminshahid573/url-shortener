@@ -189,8 +189,14 @@ paths:
     patch:
       tags: [links]
       operationId: updateLink
-      summary: Change a link's destination or expiry
-      description: 'Omitted fields are left unchanged. `"expires_at": null` removes the expiry.'
+      summary: Change a link's destination, variants or expiry
+      description: |
+        Omitted fields are left unchanged. `"expires_at": null` removes the
+        expiry. Setting `url` sends all traffic there, which also turns a
+        split link back into an ordinary one. Setting `variants` makes the
+        link a split link and sets `url` to the first variant;
+        `"variants": null` or `[]` turns it back into an ordinary link that
+        keeps its current `url`. `url` and `variants` cannot be set together.
       requestBody:
         required: true
         content:
@@ -203,6 +209,11 @@ paths:
                   type: string
                   format: uri
                   maxLength: 2048
+                variants:
+                  type: [array, "null"]
+                  maxItems: 10
+                  items:
+                    $ref: "#/components/schemas/VariantInput"
                 expires_at:
                   type: [string, "null"]
                   format: date-time
@@ -504,14 +515,28 @@ components:
   schemas:
     CreateLinkRequest:
       type: object
-      required: [url]
+      description: Set either `url`, or `variants` for a split link.
       additionalProperties: false
+      oneOf:
+        - required: [url]
+        - required: [variants]
       properties:
         url:
           type: string
           format: uri
           maxLength: 2048
           description: An http or https URL on a public host.
+        variants:
+          type: array
+          minItems: 2
+          maxItems: 10
+          description: |
+            Makes this a split link: each visitor is sent to one variant,
+            chosen in proportion to the weights. A visitor keeps getting the
+            same variant for the rest of the UTC day when unique visitors are
+            counted, and a random one otherwise.
+          items:
+            $ref: "#/components/schemas/VariantInput"
         alias:
           type: string
           pattern: "^[A-Za-z0-9_-]{3,32}$"
@@ -519,6 +544,41 @@ components:
         expires_at:
           type: string
           format: date-time
+
+    VariantInput:
+      type: object
+      required: [url]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{0,31}$"
+          description: |
+            Names the variant in statistics; defaults to a, b, c and so on
+            by position. Clicks are counted by name, so a variant keeps its
+            count when its URL or weight changes.
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+        weight:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 1
+          description: Share of traffic relative to the other variants.
+
+    Variant:
+      type: object
+      required: [name, url, weight]
+      properties:
+        name:
+          type: string
+        url:
+          type: string
+          format: uri
+        weight:
+          type: integer
 
     Link:
       type: object
@@ -532,6 +592,12 @@ components:
         url:
           type: string
           format: uri
+          description: The destination, or the first variant's for a split link.
+        variants:
+          type: array
+          description: Present for split links only.
+          items:
+            $ref: "#/components/schemas/Variant"
         created_at:
           type: string
           format: date-time
@@ -634,6 +700,23 @@ components:
               device:
                 type: string
                 enum: [desktop, mobile, tablet, other]
+              clicks:
+                type: integer
+                format: int64
+        variants:
+          type: array
+          description: Clicks per variant, for split links only.
+          items:
+            type: object
+            required: [name, url, weight, clicks]
+            properties:
+              name:
+                type: string
+              url:
+                type: string
+                format: uri
+              weight:
+                type: integer
               clicks:
                 type: integer
                 format: int64

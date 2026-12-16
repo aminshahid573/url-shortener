@@ -69,11 +69,18 @@ func NewLinks(repo shortener.Repository, rdb redis.UniversalClient, cfg Config, 
 }
 
 type cachedLink struct {
-	URL       string    `json:"u"`
-	CreatedAt time.Time `json:"c"`
-	ExpiresAt time.Time `json:"e,omitzero"`
-	OwnerID   string    `json:"o,omitempty"`
-	Disabled  time.Time `json:"x,omitzero"`
+	URL       string          `json:"u"`
+	CreatedAt time.Time       `json:"c"`
+	ExpiresAt time.Time       `json:"e,omitzero"`
+	OwnerID   string          `json:"o,omitempty"`
+	Disabled  time.Time       `json:"x,omitzero"`
+	Variants  []cachedVariant `json:"v,omitempty"`
+}
+
+type cachedVariant struct {
+	Name   string `json:"n"`
+	URL    string `json:"u"`
+	Weight int    `json:"w"`
 }
 
 func (c *Links) key(code string) string {
@@ -132,14 +139,18 @@ func (c *Links) lookup(ctx context.Context, code string) (link shortener.Link, h
 		c.logger.WarnContext(ctx, "cache entry corrupt", "code", code, "err", err)
 		return shortener.Link{}, false, nil
 	}
-	return shortener.Link{
+	link = shortener.Link{
 		Code:       code,
 		URL:        cl.URL,
 		CreatedAt:  cl.CreatedAt,
 		ExpiresAt:  cl.ExpiresAt,
 		OwnerID:    cl.OwnerID,
 		DisabledAt: cl.Disabled,
-	}, true, nil
+	}
+	for _, v := range cl.Variants {
+		link.Variants = append(link.Variants, shortener.Variant(v))
+	}
+	return link, true, nil
 }
 
 func (c *Links) store(ctx context.Context, link shortener.Link) {
@@ -152,13 +163,17 @@ func (c *Links) store(ctx context.Context, link shortener.Link) {
 		ttl = min(ttl, untilExpiry)
 	}
 
-	body, err := json.Marshal(cachedLink{
+	entry := cachedLink{
 		URL:       link.URL,
 		CreatedAt: link.CreatedAt,
 		ExpiresAt: link.ExpiresAt,
 		OwnerID:   link.OwnerID,
 		Disabled:  link.DisabledAt,
-	})
+	}
+	for _, v := range link.Variants {
+		entry.Variants = append(entry.Variants, cachedVariant(v))
+	}
+	body, err := json.Marshal(entry)
 	if err != nil {
 		c.logger.ErrorContext(ctx, "encode cache entry", "err", err)
 		return

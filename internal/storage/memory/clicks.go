@@ -16,6 +16,7 @@ type linkClicks struct {
 	daily     map[time.Time]int64
 	referrers map[string]int64
 	devices   map[string]int64
+	variants  map[string]int64
 }
 
 // ClickStore keeps aggregated click counters rather than individual clicks.
@@ -46,6 +47,7 @@ func (s *ClickStore) SaveClicks(_ context.Context, clicks []analytics.Click) err
 				daily:     make(map[time.Time]int64),
 				referrers: make(map[string]int64),
 				devices:   make(map[string]int64),
+				variants:  make(map[string]int64),
 			}
 			s.links[c.Code] = lc
 		}
@@ -56,6 +58,9 @@ func (s *ClickStore) SaveClicks(_ context.Context, clicks []analytics.Click) err
 		lc.daily[day(c.At)]++
 		lc.referrers[c.Referrer]++
 		lc.devices[deviceOrOther(c.Device)]++
+		if c.Variant != "" {
+			lc.variants[c.Variant]++
+		}
 	}
 	return nil
 }
@@ -99,6 +104,11 @@ func (s *ClickStore) Stats(_ context.Context, code string, since time.Time) (ana
 		}
 		return cmp.Compare(a.Device, b.Device)
 	})
+
+	for v, n := range lc.variants {
+		stats.Variants = append(stats.Variants, analytics.VariantCount{Variant: v, Clicks: n})
+	}
+	slices.SortFunc(stats.Variants, func(a, b analytics.VariantCount) int { return cmp.Compare(a.Variant, b.Variant) })
 	return stats, nil
 }
 

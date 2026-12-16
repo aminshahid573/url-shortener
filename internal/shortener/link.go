@@ -19,6 +19,10 @@ type Link struct {
 	// DisabledAt is set when an administrator has taken the link down, for
 	// example for abuse. Disabled links do not redirect.
 	DisabledAt time.Time
+	// Variants makes this a split link that sends each visitor to one of
+	// several destinations. URL is then the first variant's URL. Empty for
+	// an ordinary link.
+	Variants []Variant
 }
 
 func (l Link) Disabled() bool {

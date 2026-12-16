@@ -241,7 +241,7 @@ func TestProducerFallsBackWhenRedisIsDown(t *testing.T) {
 
 func TestDecode(t *testing.T) {
 	at := time.Date(2026, 5, 6, 7, 8, 9, 123000, time.UTC)
-	in := analytics.Click{ID: "evt", Code: "abc", At: at, Referrer: "x.com", Device: "mobile", Visitor: "0123456789abcdef"}
+	in := analytics.Click{ID: "evt", Code: "abc", At: at, Referrer: "x.com", Device: "mobile", Visitor: "0123456789abcdef", Variant: "b"}
 
 	values := make(map[string]any)
 	for k, v := range encode(in) {

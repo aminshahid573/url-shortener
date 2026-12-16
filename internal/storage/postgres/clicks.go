@@ -30,16 +30,16 @@ func NewClickStore(pool *pgxpool.Pool) *ClickStore {
 // deadlock each other.
 const insertClicks = `
 WITH input AS (
-	SELECT * FROM unnest($1::text[], $2::timestamptz[], $3::text[], $4::text[], $5::text[])
-		AS c (code, clicked_at, referrer, device, event_id)
+	SELECT * FROM unnest($1::text[], $2::timestamptz[], $3::text[], $4::text[], $5::text[], $6::text[])
+		AS c (code, clicked_at, referrer, device, event_id, variant)
 ),
 inserted AS (
-	INSERT INTO clicks (code, clicked_at, referrer, device, event_id)
-	SELECT i.code, i.clicked_at, i.referrer, i.device, i.event_id
+	INSERT INTO clicks (code, clicked_at, referrer, device, event_id, variant)
+	SELECT i.code, i.clicked_at, i.referrer, i.device, i.event_id, i.variant
 	FROM input i
 	WHERE EXISTS (SELECT 1 FROM links l WHERE l.code = i.code)
 	ON CONFLICT (event_id, clicked_at) DO NOTHING
-	RETURNING code, clicked_at, referrer, device
+	RETURNING code, clicked_at, referrer, device, variant
 ),
 totals AS (
 	INSERT INTO click_totals AS t (code, clicks, last_clicked_at)
@@ -63,6 +63,12 @@ devices AS (
 	INSERT INTO click_devices AS v (code, device, clicks)
 	SELECT code, device, count(*) FROM inserted GROUP BY code, device ORDER BY code, device
 	ON CONFLICT (code, device) DO UPDATE SET clicks = v.clicks + EXCLUDED.clicks
+),
+variants AS (
+	INSERT INTO click_variants AS s (code, variant, clicks)
+	SELECT code, variant, count(*) FROM inserted WHERE variant <> ''
+	GROUP BY code, variant ORDER BY code, variant
+	ON CONFLICT (code, variant) DO UPDATE SET clicks = s.clicks + EXCLUDED.clicks
 )
 SELECT count(*) FROM inserted`
 
@@ -76,12 +82,13 @@ func (s *ClickStore) SaveClicks(ctx context.Context, clicks []analytics.Click) e
 	refs := make([]string, len(clicks))
 	devices := make([]string, len(clicks))
 	ids := make([]*string, len(clicks))
+	variants := make([]string, len(clicks))
 	for i, c := range clicks {
 		device := c.Device
 		if device == "" {
 			device = analytics.DeviceOther
 		}
-		codes[i], times[i], refs[i], devices[i] = c.Code, c.At, c.Referrer, device
+		codes[i], times[i], refs[i], devices[i], variants[i] = c.Code, c.At, c.Referrer, device, c.Variant
 		if c.ID != "" {
 			ids[i] = &clicks[i].ID
 		}
@@ -89,7 +96,7 @@ func (s *ClickStore) SaveClicks(ctx context.Context, clicks []analytics.Click) e
 
 	insert := func() error {
 		var n int64
-		return s.pool.QueryRow(ctx, insertClicks, codes, times, refs, devices, ids).Scan(&n)
+		return s.pool.QueryRow(ctx, insertClicks, codes, times, refs, devices, ids, variants).Scan(&n)
 	}
 
 	// A link deleted between the existence check and the foreign key check
@@ -120,6 +127,7 @@ func (s *ClickStore) Stats(ctx context.Context, code string, since time.Time) (_
 		SELECT device, clicks FROM click_devices
 		WHERE code = $1
 		ORDER BY clicks DESC, device`, code)
+	batch.Queue(`SELECT variant, clicks FROM click_variants WHERE code = $1 ORDER BY variant`, code)
 
 	results := s.pool.SendBatch(ctx, batch)
 	defer func() {
@@ -169,6 +177,15 @@ func (s *ClickStore) Stats(ctx context.Context, code string, since time.Time) (_
 	stats.Devices, err = pgx.CollectRows(rows, pgx.RowToStructByPos[analytics.DeviceCount])
 	if err != nil {
 		return analytics.Stats{}, fmt.Errorf("devices: %w", err)
+	}
+
+	rows, err = results.Query()
+	if err != nil {
+		return analytics.Stats{}, fmt.Errorf("variants: %w", err)
+	}
+	stats.Variants, err = pgx.CollectRows(rows, pgx.RowToStructByPos[analytics.VariantCount])
+	if err != nil {
+		return analytics.Stats{}, fmt.Errorf("variants: %w", err)
 	}
 	return stats, nil
 }

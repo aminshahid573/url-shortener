@@ -593,3 +593,81 @@ func TestInsights(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitLinks(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	links := NewLinkStore(pool)
+	svc := shortener.NewService(links)
+
+	link, err := svc.Create(ctx, shortener.CreateParams{Alias: "split", Variants: []shortener.Variant{
+		{URL: "https://a.example", Weight: 3},
+		{Name: "new-page", URL: "https://b.example"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := links.Get(ctx, "split")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Variants) != 2 || got.Variants[0] != link.Variants[0] || got.Variants[1] != link.Variants[1] || got.URL != "https://a.example" {
+		t.Fatalf("Get = %+v", got)
+	}
+
+	plain, err := svc.Create(ctx, shortener.CreateParams{URL: "https://plain.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := links.Get(ctx, plain.Code); got.Variants != nil {
+		t.Errorf("plain link has variants %+v", got.Variants)
+	}
+
+	clicks := NewClickStore(pool)
+	now := time.Now().UTC()
+	if err := clicks.SaveClicks(ctx, []analytics.Click{
+		{ID: "1", Code: "split", At: now, Variant: "a"},
+		{ID: "2", Code: "split", At: now, Variant: "a"},
+		{ID: "3", Code: "split", At: now, Variant: "new-page"},
+		{ID: "4", Code: plain.Code, At: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := clicks.Stats(ctx, "split", now.AddDate(0, 0, -1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Variants) != 2 || st.Variants[0] != (analytics.VariantCount{Variant: "a", Clicks: 2}) || st.Variants[1] != (analytics.VariantCount{Variant: "new-page", Clicks: 1}) {
+		t.Fatalf("variant counts = %+v", st.Variants)
+	}
+	if st, _ := clicks.Stats(ctx, plain.Code, now); len(st.Variants) != 0 {
+		t.Errorf("plain link has variant counts %+v", st.Variants)
+	}
+
+	// Updates: new variants set the URL, a URL clears the variants, and an
+	// empty list clears them while keeping the URL.
+	vs := []shortener.Variant{{URL: "https://c.example"}, {URL: "https://d.example"}}
+	got, err = svc.Update(ctx, "", plain.Code, shortener.Update{Variants: &vs})
+	if err != nil || got.URL != "https://c.example" || len(got.Variants) != 2 {
+		t.Fatalf("set variants: %+v, %v", got, err)
+	}
+	none := []shortener.Variant{}
+	got, err = svc.Update(ctx, "", plain.Code, shortener.Update{Variants: &none})
+	if err != nil || got.URL != "https://c.example" || got.Variants != nil {
+		t.Fatalf("clear variants: %+v, %v", got, err)
+	}
+	url := "https://e.example"
+	got, err = svc.Update(ctx, "", "split", shortener.Update{URL: &url})
+	if err != nil || got.URL != url || got.Variants != nil {
+		t.Fatalf("set url: %+v, %v", got, err)
+	}
+
+	// The raw variant survives a move between partitions.
+	if err := NewPartitions(pool, 0, discard).Maintain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var variant string
+	if err := pool.QueryRow(ctx, `SELECT variant FROM clicks WHERE event_id = '3'`).Scan(&variant); err != nil || variant != "new-page" {
+		t.Errorf("variant after partition move = %q, %v", variant, err)
+	}
+}

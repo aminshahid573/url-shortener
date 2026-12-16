@@ -10,13 +10,26 @@
 <section class="card">
   <dl class="details">
     <dt>Short URL</dt><dd><a href="{{.ShortURL}}" rel="noreferrer">{{.ShortURL}}</a></dd>
-    <dt>Destination</dt><dd class="break"><a href="{{.Link.URL}}" rel="noreferrer noopener">{{.Link.URL}}</a></dd>
+    {{if not .Variants}}<dt>Destination</dt><dd class="break"><a href="{{.Link.URL}}" rel="noreferrer noopener">{{.Link.URL}}</a></dd>{{end}}
     <dt>Owner key</dt><dd>{{if .Link.OwnerID}}<code>{{.Link.OwnerID}}</code>{{else}}<span class="muted">none</span>{{end}}</dd>
     <dt>Created</dt><dd>{{datetime .Link.CreatedAt}}</dd>
     <dt>Expires</dt><dd>{{if .Link.ExpiresAt.IsZero}}<span class="muted">never</span>{{else}}{{datetime .Link.ExpiresAt}}{{end}}</dd>
     {{if .Link.Disabled}}<dt>Disabled</dt><dd>{{datetime .Link.DisabledAt}}</dd>{{end}}
   </dl>
 </section>
+
+{{if .Variants}}
+<section class="card">
+  <h2>Split destinations</h2>
+  <table>
+    <thead><tr><th>Variant</th><th>Destination</th><th class="num">Traffic</th><th class="num">Clicks</th><th class="num">Share of clicks</th></tr></thead>
+    <tbody>
+    {{range .Variants}}<tr><td><code>{{.Name}}</code></td><td class="url"><a href="{{.URL}}" rel="noreferrer noopener">{{.URL}}</a></td><td class="num">{{.Share}}%</td><td class="num">{{number .Clicks}}</td><td class="num muted">{{.ClickShare}}%</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
 
 <div class="stats">
   <div class="card stat"><span class="label">Total clicks</span><strong>{{number .Stats.Total}}</strong></div>

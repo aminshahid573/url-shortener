@@ -3,6 +3,7 @@ package adminweb
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -209,6 +210,46 @@ type linkData struct {
 	Stats    analytics.Stats
 	Days     int
 	Expired  bool
+	Variants []variantRow
+}
+
+type variantRow struct {
+	shortener.Variant
+	// Share is the percentage of traffic the variant is meant to get, and
+	// ClickShare the percentage of the variants' clicks it actually got.
+	Share      int
+	Clicks     int64
+	ClickShare int
+}
+
+func variantRows(link shortener.Link, counts []analytics.VariantCount) []variantRow {
+	total := 0
+	for _, v := range link.Variants {
+		total += v.Weight
+	}
+	byName := make(map[string]int64, len(counts))
+	for _, c := range counts {
+		byName[c.Variant] = c.Clicks
+	}
+	// Counts for variants that were since removed are left out.
+	var clicks int64
+	for _, v := range link.Variants {
+		clicks += byName[v.Name]
+	}
+	rows := make([]variantRow, 0, len(link.Variants))
+	for _, v := range link.Variants {
+		row := variantRow{Variant: v, Share: percentOf(int64(v.Weight), int64(total)), Clicks: byName[v.Name]}
+		row.ClickShare = percentOf(row.Clicks, clicks)
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func percentOf(part, whole int64) int {
+	if whole <= 0 {
+		return 0
+	}
+	return int(math.Round(100 * float64(part) / float64(whole)))
 }
 
 func (s *server) linkPage(w http.ResponseWriter, r *http.Request) {
@@ -233,6 +274,7 @@ func (s *server) linkPage(w http.ResponseWriter, r *http.Request) {
 		Stats:    stats,
 		Days:     linkStatsDays,
 		Expired:  link.Expired(s.now()),
+		Variants: variantRows(link, stats.Variants),
 	}
 	s.render(w, r, http.StatusOK, "link", s.page(r, link.Code, "links", data))
 }

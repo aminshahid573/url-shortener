@@ -33,6 +33,7 @@ func encode(c analytics.Click) map[string]any {
 		"r": c.Referrer,
 		"d": c.Device,
 		"v": c.Visitor,
+		"s": c.Variant,
 	}
 }
 
@@ -58,6 +59,7 @@ func decode(id string, values map[string]any) (analytics.Click, error) {
 		Referrer: str("r"),
 		Device:   str("d"),
 		Visitor:  str("v"),
+		Variant:  str("s"),
 	}, nil
 }
 

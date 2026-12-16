@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -65,14 +66,42 @@ type linkHandler struct {
 
 type createLinkRequest struct {
 	URL       string     `json:"url"`
+	Variants  []variant  `json:"variants,omitempty"`
 	Alias     string     `json:"alias,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// params turns a create request into service parameters.
+func (req createLinkRequest) params(owner string) shortener.CreateParams {
+	p := shortener.CreateParams{URL: req.URL, Variants: toVariants(req.Variants), Alias: req.Alias, OwnerID: owner}
+	if req.ExpiresAt != nil {
+		p.ExpiresAt = *req.ExpiresAt
+	}
+	return p
+}
+
+type variant struct {
+	Name   string `json:"name,omitempty"`
+	URL    string `json:"url"`
+	Weight int    `json:"weight,omitempty"`
+}
+
+func toVariants(in []variant) []shortener.Variant {
+	if in == nil {
+		return nil
+	}
+	out := make([]shortener.Variant, len(in))
+	for i, v := range in {
+		out[i] = shortener.Variant(v)
+	}
+	return out
 }
 
 type linkResponse struct {
 	Code       string     `json:"code"`
 	ShortURL   string     `json:"short_url"`
 	URL        string     `json:"url"`
+	Variants   []variant  `json:"variants,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	DisabledAt *time.Time `json:"disabled_at,omitempty"`
@@ -93,6 +122,9 @@ func (h *linkHandler) toResponse(l shortener.Link) linkResponse {
 		dis := l.DisabledAt
 		resp.DisabledAt = &dis
 	}
+	for _, v := range l.Variants {
+		resp.Variants = append(resp.Variants, variant(v))
+	}
 	return resp
 }
 
@@ -103,12 +135,7 @@ func (h *linkHandler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	params := shortener.CreateParams{URL: req.URL, Alias: req.Alias, OwnerID: ownerID(r)}
-	if req.ExpiresAt != nil {
-		params.ExpiresAt = *req.ExpiresAt
-	}
-
-	link, err := h.links.Create(r.Context(), params)
+	link, err := h.links.Create(r.Context(), req.params(ownerID(r)))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -143,29 +170,49 @@ func (h *linkHandler) redirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	device, bot := analytics.ClassifyUserAgent(r.UserAgent())
+	now := h.now().UTC()
+
+	var visitor string
+	if h.visitors != nil && !bot {
+		// Without an ID the click is still counted, just not as a unique
+		// visitor. The redirect must not wait on or fail because of that.
+		if id, err := h.visitors.ID(r.Context(), link.Code, h.ips.resolve(r), r.UserAgent(), now); err == nil {
+			visitor = id
+		}
+	}
+
+	dest, variantName := link.URL, ""
+	if v, ok := link.PickVariant(variantRoll(visitor)); ok {
+		dest, variantName = v.URL, v.Name
+	}
+
 	if h.clicks != nil && r.Method == http.MethodGet {
-		device, bot := analytics.ClassifyUserAgent(r.UserAgent())
-		click := analytics.Click{
+		h.clicks.Record(analytics.Click{
 			Code:     link.Code,
-			At:       h.now().UTC(),
+			At:       now,
 			Referrer: referrerHost(r.Referer()),
 			Device:   device,
 			Bot:      bot,
-		}
-		if h.visitors != nil && !bot {
-			// Without an ID the click is still counted, just not as a
-			// unique visitor. The redirect must not wait on or fail
-			// because of that.
-			if id, err := h.visitors.ID(r.Context(), link.Code, h.ips.resolve(r), r.UserAgent(), click.At); err == nil {
-				click.Visitor = id
-			}
-		}
-		h.clicks.Record(click)
+			Visitor:  visitor,
+			Variant:  variantName,
+		})
 	}
 
-	// Short links can be deleted or expire, so browsers must not cache the redirect.
+	// Short links can be deleted or expire, and split links send people to
+	// different places, so browsers must not cache the redirect.
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, link.URL, http.StatusFound)
+	http.Redirect(w, r, dest, http.StatusFound)
+}
+
+// variantRoll decides which variant of a split link a visitor gets. A
+// visitor ID is already a uniformly distributed hash, so using it keeps a
+// visitor on the same variant for the day; without one the roll is random.
+func variantRoll(visitor string) uint64 {
+	if n, err := strconv.ParseUint(visitor, 16, 64); err == nil {
+		return n
+	}
+	return rand.Uint64()
 }
 
 func referrerHost(raw string) string {
@@ -198,6 +245,13 @@ type deviceClicks struct {
 	Clicks int64  `json:"clicks"`
 }
 
+type variantClicks struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Weight int    `json:"weight"`
+	Clicks int64  `json:"clicks"`
+}
+
 type statsResponse struct {
 	Code          string           `json:"code"`
 	TotalClicks   int64            `json:"total_clicks"`
@@ -205,6 +259,9 @@ type statsResponse struct {
 	Daily         []dailyClicks    `json:"daily"`
 	TopReferrers  []referrerClicks `json:"top_referrers"`
 	Devices       []deviceClicks   `json:"devices"`
+	// Variants is set for split links. Clicks are counted by variant name,
+	// so a variant keeps its count when its URL or weight changes.
+	Variants []variantClicks `json:"variants,omitempty"`
 }
 
 func (h *linkHandler) getStats(w http.ResponseWriter, r *http.Request) {
@@ -239,6 +296,15 @@ func (h *linkHandler) getStats(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, d := range st.Devices {
 		resp.Devices = append(resp.Devices, deviceClicks{Device: d.Device, Clicks: d.Clicks})
+	}
+	if len(link.Variants) > 0 {
+		byName := make(map[string]int64, len(st.Variants))
+		for _, v := range st.Variants {
+			byName[v.Variant] = v.Clicks
+		}
+		for _, v := range link.Variants {
+			resp.Variants = append(resp.Variants, variantClicks{Name: v.Name, URL: v.URL, Weight: v.Weight, Clicks: byName[v.Name]})
+		}
 	}
 	if !st.LastClickAt.IsZero() {
 		last := st.LastClickAt.UTC()

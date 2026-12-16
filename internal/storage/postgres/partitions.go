@@ -28,6 +28,9 @@ const (
 	// ddlLockTimeout keeps partition changes from queueing behind a long
 	// transaction while every insert queues behind them.
 	ddlLockTimeout = "5s"
+	// clickColumns lists every column of clicks, for moving rows between
+	// partitions.
+	clickColumns = "id, code, clicked_at, referrer, device, event_id, variant"
 )
 
 // Partitions keeps the clicks table split into one partition per UTC
@@ -189,10 +192,10 @@ func createPartition(ctx context.Context, conn *pgx.Conn, month time.Time) (int6
 			WITH moved AS (
 				DELETE FROM `+defaultPartition+`
 				WHERE clicked_at >= $1 AND clicked_at < $2
-				RETURNING id, code, clicked_at, referrer, device, event_id
+				RETURNING `+clickColumns+`
 			)
-			INSERT INTO `+name+` (id, code, clicked_at, referrer, device, event_id)
-			SELECT id, code, clicked_at, referrer, device, event_id FROM moved`, from, to)
+			INSERT INTO `+name+` (`+clickColumns+`)
+			SELECT `+clickColumns+` FROM moved`, from, to)
 		if err != nil {
 			return err
 		}

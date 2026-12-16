@@ -6,8 +6,6 @@ import (
 	"net/http"
 
 	"golang.org/x/sync/errgroup"
-
-	"github.com/aminshahid573/url-shortener/internal/shortener"
 )
 
 const (
@@ -75,12 +73,7 @@ func (h *linkHandler) createBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *linkHandler) createOne(ctx context.Context, owner string, index int, item createLinkRequest) batchItemResult {
-	params := shortener.CreateParams{URL: item.URL, Alias: item.Alias, OwnerID: owner}
-	if item.ExpiresAt != nil {
-		params.ExpiresAt = *item.ExpiresAt
-	}
-
-	link, err := h.links.Create(ctx, params)
+	link, err := h.links.Create(ctx, item.params(owner))
 	if err != nil {
 		status, detail, ok := classify(err)
 		if !ok {

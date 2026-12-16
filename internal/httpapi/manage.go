@@ -62,13 +62,27 @@ func (o *optionalTime) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// optionalVariants tells apart a missing variants field from one that is
+// null or a list.
+type optionalVariants struct {
+	set   bool
+	value []variant
+}
+
+func (o *optionalVariants) UnmarshalJSON(b []byte) error {
+	o.set = true
+	return json.Unmarshal(b, &o.value)
+}
+
 type updateLinkRequest struct {
-	URL       *string      `json:"url"`
-	ExpiresAt optionalTime `json:"expires_at"`
+	URL       *string          `json:"url"`
+	Variants  optionalVariants `json:"variants"`
+	ExpiresAt optionalTime     `json:"expires_at"`
 }
 
 // update applies a JSON merge patch style update: omitted fields are kept,
-// and "expires_at": null removes the expiry.
+// "expires_at": null removes the expiry and "variants": null (or an empty
+// list) turns a split link back into an ordinary one.
 func (h *linkHandler) update(w http.ResponseWriter, r *http.Request) {
 	var req updateLinkRequest
 	if err := decodeJSON(w, r, &req); err != nil {
@@ -77,6 +91,13 @@ func (h *linkHandler) update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	u := shortener.Update{URL: req.URL}
+	if req.Variants.set {
+		vs := toVariants(req.Variants.value)
+		if vs == nil {
+			vs = []shortener.Variant{}
+		}
+		u.Variants = &vs
+	}
 	if req.ExpiresAt.set {
 		if req.ExpiresAt.value == nil {
 			u.ClearExpiry = true

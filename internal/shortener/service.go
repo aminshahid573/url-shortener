@@ -27,8 +27,10 @@ type Repository interface {
 	ForceDelete(ctx context.Context, code string) error
 }
 
+// CreateParams describes a new link. Set either URL or Variants.
 type CreateParams struct {
 	URL       string
+	Variants  []Variant
 	Alias     string
 	ExpiresAt time.Time
 	OwnerID   string
@@ -80,6 +82,18 @@ func NewService(repo Repository, opts ...Option) *Service {
 }
 
 func (s *Service) Create(ctx context.Context, p CreateParams) (Link, error) {
+	var variants []Variant
+	if len(p.Variants) > 0 {
+		if strings.TrimSpace(p.URL) != "" {
+			return Link{}, invalid("url", "set either url or variants, not both")
+		}
+		var err error
+		if variants, err = normalizeVariants(p.Variants, s.blockedHosts); err != nil {
+			return Link{}, err
+		}
+		p.URL = variants[0].URL
+	}
+
 	dest, err := normalizeURL(p.URL, s.blockedHosts)
 	if err != nil {
 		return Link{}, err
@@ -97,6 +111,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (Link, error) {
 		CreatedAt: now,
 		ExpiresAt: p.ExpiresAt.UTC().Truncate(time.Microsecond),
 		OwnerID:   p.OwnerID,
+		Variants:  variants,
 	}
 
 	if p.Alias != "" {

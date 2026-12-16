@@ -27,8 +27,15 @@ func (s *LinkStore) Create(_ context.Context, link shortener.Link) error {
 	if _, exists := s.links[link.Code]; exists {
 		return shortener.ErrCodeTaken
 	}
-	s.links[link.Code] = link
+	s.links[link.Code] = clone(link)
 	return nil
+}
+
+// clone copies a link so that callers never share its variants slice with
+// the store.
+func clone(l shortener.Link) shortener.Link {
+	l.Variants = slices.Clone(l.Variants)
+	return l
 }
 
 func (s *LinkStore) Get(_ context.Context, code string) (shortener.Link, error) {
@@ -39,7 +46,7 @@ func (s *LinkStore) Get(_ context.Context, code string) (shortener.Link, error) 
 	if !ok {
 		return shortener.Link{}, shortener.ErrNotFound
 	}
-	return link, nil
+	return clone(link), nil
 }
 
 func (s *LinkStore) Delete(_ context.Context, code, ownerID string) error {
@@ -61,8 +68,15 @@ func (s *LinkStore) Update(_ context.Context, code, ownerID string, u shortener.
 	if !ok || link.OwnerID != ownerID {
 		return shortener.Link{}, shortener.ErrNotFound
 	}
-	if u.URL != nil {
+	switch {
+	case u.URL != nil:
 		link.URL = *u.URL
+		link.Variants = nil
+	case u.Variants != nil && len(*u.Variants) > 0:
+		link.URL = (*u.Variants)[0].URL
+		link.Variants = slices.Clone(*u.Variants)
+	case u.Variants != nil:
+		link.Variants = nil
 	}
 	switch {
 	case u.ClearExpiry:
@@ -71,7 +85,7 @@ func (s *LinkStore) Update(_ context.Context, code, ownerID string, u shortener.
 		link.ExpiresAt = *u.ExpiresAt
 	}
 	s.links[code] = link
-	return link, nil
+	return clone(link), nil
 }
 
 func (s *LinkStore) SetDisabled(_ context.Context, code string, at time.Time) (shortener.Link, error) {
@@ -84,7 +98,7 @@ func (s *LinkStore) SetDisabled(_ context.Context, code string, at time.Time) (s
 	}
 	link.DisabledAt = at
 	s.links[code] = link
-	return link, nil
+	return clone(link), nil
 }
 
 func (s *LinkStore) ForceDelete(_ context.Context, code string) error {
@@ -103,7 +117,7 @@ func (s *LinkStore) List(_ context.Context, ownerID string, after shortener.Posi
 	var out []shortener.Link
 	for _, l := range s.links {
 		if l.OwnerID == ownerID && after.Before(l) {
-			out = append(out, l)
+			out = append(out, clone(l))
 		}
 	}
 	s.mu.RUnlock()

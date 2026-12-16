@@ -24,6 +24,9 @@ type Click struct {
 	// Visitor is an anonymous ID that is only used to count unique
 	// visitors. It is never stored with the click. Empty when unknown.
 	Visitor string
+	// Variant names the destination a split link sent the visitor to.
+	// Empty for ordinary links.
+	Variant string
 }
 
 type DailyCount struct {
@@ -44,12 +47,19 @@ type DeviceCount struct {
 	Clicks int64
 }
 
+type VariantCount struct {
+	Variant string
+	Clicks  int64
+}
+
 type Stats struct {
 	Total        int64
 	LastClickAt  time.Time
 	Daily        []DailyCount
 	TopReferrers []ReferrerCount
 	Devices      []DeviceCount
+	// Variants counts clicks per variant of a split link, by name.
+	Variants []VariantCount
 	// HasVisitors reports whether Daily includes unique visitor counts.
 	// It is false when visitor counting is off or was unavailable.
 	HasVisitors bool

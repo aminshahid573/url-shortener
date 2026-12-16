@@ -247,3 +247,28 @@ func TestDisableInvalidates(t *testing.T) {
 		t.Fatalf("cached copy lost the disabled state: %+v, %v", got, err)
 	}
 }
+
+func TestCacheKeepsVariants(t *testing.T) {
+	c, repo, _ := newTestCache(t, Config{})
+	ctx := context.Background()
+
+	variants := []shortener.Variant{
+		{Name: "a", URL: "https://a.example", Weight: 2},
+		{Name: "b", URL: "https://b.example", Weight: 1},
+	}
+	if err := c.Create(ctx, shortener.Link{Code: "split", URL: "https://a.example", CreatedAt: time.Now().UTC(), Variants: variants}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		link, err := c.Get(ctx, "split")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(link.Variants) != 2 || link.Variants[0] != variants[0] || link.Variants[1] != variants[1] {
+			t.Fatalf("variants = %+v", link.Variants)
+		}
+	}
+	if repo.gets.Load() != 1 {
+		t.Fatalf("second Get missed the cache")
+	}
+}

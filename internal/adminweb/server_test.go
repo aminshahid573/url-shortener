@@ -361,3 +361,17 @@ func TestBarChart(t *testing.T) {
 		t.Fatal("safeNext")
 	}
 }
+
+func TestVariantRows(t *testing.T) {
+	link := shortener.Link{Variants: []shortener.Variant{
+		{Name: "a", URL: "https://a.example", Weight: 1},
+		{Name: "b", URL: "https://b.example", Weight: 2},
+	}}
+	rows := variantRows(link, []analytics.VariantCount{{Variant: "a", Clicks: 30}, {Variant: "b", Clicks: 10}, {Variant: "gone", Clicks: 99}})
+	if len(rows) != 2 || rows[0].Share != 33 || rows[1].Share != 67 || rows[0].Clicks != 30 || rows[0].ClickShare != 75 || rows[1].ClickShare != 25 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if rows := variantRows(link, nil); rows[0].ClickShare != 0 {
+		t.Fatalf("no clicks: %+v", rows)
+	}
+}
