@@ -1,8 +1,13 @@
-// Command keyctl manages API keys for the url-shortener service.
+// Command keyctl manages API keys and admin panel accounts for the
+// url-shortener service.
 //
 //	keyctl create -name <name>
 //	keyctl list
 //	keyctl revoke -id <id>
+//	keyctl admin create -username <name>   (password read from stdin)
+//	keyctl admin passwd -username <name>   (password read from stdin)
+//	keyctl admin list
+//	keyctl admin delete -username <name>
 //
 // It reads DATABASE_URL from the environment.
 package main
@@ -26,15 +31,23 @@ import (
 const usage = `usage: keyctl <command> [flags]
 
 commands:
-  create -name <name>   create a key and print it once
-  list                  list keys
-  revoke -id <id>       revoke a key
+  create -name <name>             create an API key and print it once
+  list                            list API keys
+  revoke -id <id>                 revoke an API key
+
+  admin create -username <name>   create an admin panel account
+  admin passwd -username <name>   change an admin's password
+  admin list                      list admin accounts
+  admin delete -username <name>   delete an admin account
+
+Passwords are read from standard input, for example:
+  read -rs PW && printf '%s' "$PW" | keyctl admin create -username shahid
 `
 
 var errUsage = errors.New("missing or unknown command")
 
 func main() {
-	err := run(os.Args[1:], os.Stdout)
+	err := run(os.Args[1:], os.Stdin, os.Stdout)
 	switch {
 	case errors.Is(err, errUsage):
 		fmt.Fprintf(os.Stderr, "keyctl: %v\n\n%s", err, usage)
@@ -45,20 +58,20 @@ func main() {
 	}
 }
 
-func run(args []string, out io.Writer) error {
+func run(args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
 		return errUsage
 	}
 
 	var buf bytes.Buffer
-	if err := execute(args, &buf); err != nil {
+	if err := execute(args, in, &buf); err != nil {
 		return err
 	}
 	_, err := out.Write(buf.Bytes())
 	return err
 }
 
-func execute(args []string, out *bytes.Buffer) error {
+func execute(args []string, in io.Reader, out *bytes.Buffer) error {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
 		return errors.New("DATABASE_URL is not set")
@@ -81,6 +94,9 @@ func execute(args []string, out *bytes.Buffer) error {
 
 	cmd, rest := args[0], args[1:]
 	switch cmd {
+	case "admin":
+		return adminCommand(ctx, postgres.NewAdminStore(pool), rest, in, out)
+
 	case "create":
 		fs := flag.NewFlagSet("create", flag.ContinueOnError)
 		name := fs.String("name", "", "what the key is for")

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/aminshahid573/url-shortener/internal/admin"
 	"github.com/aminshahid573/url-shortener/internal/analytics"
 	"github.com/aminshahid573/url-shortener/internal/auth"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
@@ -471,5 +472,54 @@ func TestSetDisabledAndForceDelete(t *testing.T) {
 	}
 	if err := links.ForceDelete(ctx, "bad"); !errors.Is(err, shortener.ErrNotFound) {
 		t.Fatalf("second ForceDelete: %v", err)
+	}
+}
+
+func TestAdminStore(t *testing.T) {
+	store := NewAdminStore(testPool(t))
+	ctx := context.Background()
+
+	u, err := store.CreateUser(ctx, admin.User{Username: "root", PasswordHash: "h", CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateUser(ctx, admin.User{Username: "root", PasswordHash: "h", CreatedAt: time.Now()}); !errors.Is(err, admin.ErrUserExists) {
+		t.Fatalf("duplicate: %v", err)
+	}
+
+	exp := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
+	sess := admin.Session{IDHash: "abc", UserID: u.ID, CSRFToken: "csrf", CreatedAt: time.Now(), ExpiresAt: exp}
+	if err := store.CreateSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	expired := admin.Session{IDHash: "old", UserID: u.ID, CSRFToken: "c", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(-time.Minute)}
+	if err := store.CreateSession(ctx, expired); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetSession(ctx, "abc")
+	if err != nil || got.Username != "root" || !got.ExpiresAt.Equal(exp) {
+		t.Fatalf("GetSession = %+v, %v", got, err)
+	}
+	if n, err := store.DeleteExpiredSessions(ctx, time.Now()); err != nil || n != 1 {
+		t.Fatalf("DeleteExpiredSessions = %d, %v", n, err)
+	}
+
+	if err := store.AddAudit(ctx, admin.AuditEntry{At: time.Now(), Actor: "root", Action: "key.create", Target: "k1"}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := store.ListAudit(ctx, 0, 10)
+	if err != nil || len(entries) != 1 || entries[0].Actor != "root" {
+		t.Fatalf("ListAudit = %+v, %v", entries, err)
+	}
+
+	// Deleting a user ends their sessions but keeps the audit trail.
+	if err := store.DeleteUser(ctx, "root"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetSession(ctx, "abc"); !errors.Is(err, admin.ErrNotFound) {
+		t.Fatalf("session after user deletion: %v", err)
+	}
+	if entries, _ := store.ListAudit(ctx, 0, 10); len(entries) != 1 {
+		t.Fatal("audit log lost entries when the user was deleted")
 	}
 }
