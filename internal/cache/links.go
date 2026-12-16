@@ -73,6 +73,7 @@ type cachedLink struct {
 	CreatedAt time.Time `json:"c"`
 	ExpiresAt time.Time `json:"e,omitzero"`
 	OwnerID   string    `json:"o,omitempty"`
+	Disabled  time.Time `json:"x,omitzero"`
 }
 
 func (c *Links) key(code string) string {
@@ -132,11 +133,12 @@ func (c *Links) lookup(ctx context.Context, code string) (link shortener.Link, h
 		return shortener.Link{}, false, nil
 	}
 	return shortener.Link{
-		Code:      code,
-		URL:       cl.URL,
-		CreatedAt: cl.CreatedAt,
-		ExpiresAt: cl.ExpiresAt,
-		OwnerID:   cl.OwnerID,
+		Code:       code,
+		URL:        cl.URL,
+		CreatedAt:  cl.CreatedAt,
+		ExpiresAt:  cl.ExpiresAt,
+		OwnerID:    cl.OwnerID,
+		DisabledAt: cl.Disabled,
 	}, true, nil
 }
 
@@ -155,6 +157,7 @@ func (c *Links) store(ctx context.Context, link shortener.Link) {
 		CreatedAt: link.CreatedAt,
 		ExpiresAt: link.ExpiresAt,
 		OwnerID:   link.OwnerID,
+		Disabled:  link.DisabledAt,
 	})
 	if err != nil {
 		c.logger.ErrorContext(ctx, "encode cache entry", "err", err)
@@ -197,6 +200,25 @@ func (c *Links) Update(ctx context.Context, code, ownerID string, u shortener.Up
 		return shortener.Link{}, err
 	}
 	return link, nil
+}
+
+func (c *Links) SetDisabled(ctx context.Context, code string, at time.Time) (shortener.Link, error) {
+	link, err := c.repo.SetDisabled(ctx, code, at)
+	if err != nil {
+		return shortener.Link{}, err
+	}
+	// A cached copy would keep redirecting a link that was just disabled.
+	if err := c.invalidate(ctx, code); err != nil {
+		return shortener.Link{}, err
+	}
+	return link, nil
+}
+
+func (c *Links) ForceDelete(ctx context.Context, code string) error {
+	if err := c.repo.ForceDelete(ctx, code); err != nil {
+		return err
+	}
+	return c.invalidate(ctx, code)
 }
 
 // List is not cached: it serves the management API, not redirects.

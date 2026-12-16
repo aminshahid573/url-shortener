@@ -74,6 +74,30 @@ func (s *LinkStore) Update(_ context.Context, code, ownerID string, u shortener.
 	return link, nil
 }
 
+func (s *LinkStore) SetDisabled(_ context.Context, code string, at time.Time) (shortener.Link, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	link, ok := s.links[code]
+	if !ok {
+		return shortener.Link{}, shortener.ErrNotFound
+	}
+	link.DisabledAt = at
+	s.links[code] = link
+	return link, nil
+}
+
+func (s *LinkStore) ForceDelete(_ context.Context, code string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.links[code]; !ok {
+		return shortener.ErrNotFound
+	}
+	delete(s.links, code)
+	return nil
+}
+
 func (s *LinkStore) List(_ context.Context, ownerID string, after shortener.Position, limit int) ([]shortener.Link, error) {
 	s.mu.RLock()
 	var out []shortener.Link

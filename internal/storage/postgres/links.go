@@ -40,15 +40,16 @@ func (s *LinkStore) Create(ctx context.Context, link shortener.Link) error {
 	return nil
 }
 
-const linkColumns = `code, url, created_at, expires_at, owner_id`
+const linkColumns = `code, url, created_at, expires_at, owner_id, disabled_at`
 
 func scanLink(row pgx.Row) (shortener.Link, error) {
 	var (
-		link      shortener.Link
-		expiresAt *time.Time
-		ownerID   *string
+		link       shortener.Link
+		expiresAt  *time.Time
+		ownerID    *string
+		disabledAt *time.Time
 	)
-	if err := row.Scan(&link.Code, &link.URL, &link.CreatedAt, &expiresAt, &ownerID); err != nil {
+	if err := row.Scan(&link.Code, &link.URL, &link.CreatedAt, &expiresAt, &ownerID, &disabledAt); err != nil {
 		return shortener.Link{}, err
 	}
 	link.CreatedAt = link.CreatedAt.UTC()
@@ -57,6 +58,9 @@ func scanLink(row pgx.Row) (shortener.Link, error) {
 	}
 	if ownerID != nil {
 		link.OwnerID = *ownerID
+	}
+	if disabledAt != nil {
+		link.DisabledAt = disabledAt.UTC()
 	}
 	return link, nil
 }
@@ -88,6 +92,31 @@ func (s *LinkStore) Update(ctx context.Context, code, ownerID string, u shortene
 		return shortener.Link{}, fmt.Errorf("update link: %w", err)
 	}
 	return link, nil
+}
+
+func (s *LinkStore) SetDisabled(ctx context.Context, code string, at time.Time) (shortener.Link, error) {
+	link, err := scanLink(s.pool.QueryRow(ctx,
+		`UPDATE links SET disabled_at = $2 WHERE code = $1 RETURNING `+linkColumns,
+		code, nullTime(at),
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return shortener.Link{}, shortener.ErrNotFound
+	}
+	if err != nil {
+		return shortener.Link{}, fmt.Errorf("set link disabled: %w", err)
+	}
+	return link, nil
+}
+
+func (s *LinkStore) ForceDelete(ctx context.Context, code string) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM links WHERE code = $1`, code)
+	if err != nil {
+		return fmt.Errorf("delete link: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return shortener.ErrNotFound
+	}
+	return nil
 }
 
 func (s *LinkStore) List(ctx context.Context, ownerID string, after shortener.Position, limit int) ([]shortener.Link, error) {

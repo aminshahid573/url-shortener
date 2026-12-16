@@ -20,6 +20,11 @@ type Repository interface {
 	Update(ctx context.Context, code, ownerID string, u Update) (Link, error)
 	Delete(ctx context.Context, code, ownerID string) error
 	List(ctx context.Context, ownerID string, after Position, limit int) ([]Link, error)
+
+	// SetDisabled and ForceDelete are administrator operations and ignore
+	// ownership. Both return ErrNotFound for unknown codes.
+	SetDisabled(ctx context.Context, code string, disabledAt time.Time) (Link, error)
+	ForceDelete(ctx context.Context, code string) error
 }
 
 type CreateParams struct {
@@ -149,10 +154,34 @@ func (s *Service) Resolve(ctx context.Context, code string) (Link, error) {
 	if err != nil {
 		return Link{}, err
 	}
+	if link.Disabled() {
+		return Link{}, ErrDisabled
+	}
 	if link.Expired(s.now()) {
 		return Link{}, ErrExpired
 	}
 	return link, nil
+}
+
+// Disable takes a link down, or puts it back when disabled is false. It is
+// meant for administrators and ignores ownership.
+func (s *Service) Disable(ctx context.Context, code string, disabled bool) (Link, error) {
+	if !ValidCode(code) {
+		return Link{}, ErrNotFound
+	}
+	var at time.Time
+	if disabled {
+		at = s.now().UTC().Truncate(time.Microsecond)
+	}
+	return s.repo.SetDisabled(ctx, code, at)
+}
+
+// ForceDelete deletes a link whoever owns it. It is meant for administrators.
+func (s *Service) ForceDelete(ctx context.Context, code string) error {
+	if !ValidCode(code) {
+		return ErrNotFound
+	}
+	return s.repo.ForceDelete(ctx, code)
 }
 
 func (s *Service) Delete(ctx context.Context, ownerID, code string) error {

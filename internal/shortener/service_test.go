@@ -219,3 +219,52 @@ func TestOwnership(t *testing.T) {
 		t.Fatalf("Resolve: %v", err)
 	}
 }
+
+func TestDisable(t *testing.T) {
+	svc := newService()
+	ctx := context.Background()
+
+	link, err := svc.Create(ctx, shortener.CreateParams{URL: "https://example.com", OwnerID: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := svc.Disable(ctx, link.Code, true)
+	if err != nil || !got.Disabled() {
+		t.Fatalf("Disable = %+v, %v", got, err)
+	}
+	if _, err := svc.Resolve(ctx, link.Code); !errors.Is(err, shortener.ErrDisabled) {
+		t.Fatalf("Resolve disabled link: err = %v, want ErrDisabled", err)
+	}
+	// The owner can still see it, so they know why it stopped working.
+	if owned, err := svc.GetOwned(ctx, "alice", link.Code); err != nil || !owned.Disabled() {
+		t.Fatalf("GetOwned = %+v, %v", owned, err)
+	}
+
+	if _, err := svc.Disable(ctx, link.Code, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Resolve(ctx, link.Code); err != nil {
+		t.Fatalf("Resolve after re-enabling: %v", err)
+	}
+
+	if _, err := svc.Disable(ctx, "missing", true); !errors.Is(err, shortener.ErrNotFound) {
+		t.Fatalf("Disable unknown: err = %v", err)
+	}
+}
+
+func TestForceDelete(t *testing.T) {
+	svc := newService()
+	ctx := context.Background()
+
+	link, err := svc.Create(ctx, shortener.CreateParams{URL: "https://example.com", OwnerID: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ForceDelete(ctx, link.Code); err != nil {
+		t.Fatalf("ForceDelete of another owner's link: %v", err)
+	}
+	if err := svc.ForceDelete(ctx, link.Code); !errors.Is(err, shortener.ErrNotFound) {
+		t.Fatalf("second ForceDelete: err = %v", err)
+	}
+}

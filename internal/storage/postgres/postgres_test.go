@@ -436,3 +436,40 @@ func TestSaveClicksDeduplicatesByEventID(t *testing.T) {
 		t.Fatalf("Total = %d, want 5", s.Total)
 	}
 }
+
+func TestSetDisabledAndForceDelete(t *testing.T) {
+	pool := testPool(t)
+	keys := auth.NewService(NewKeyStore(pool))
+	links := NewLinkStore(pool)
+	ctx := context.Background()
+
+	_, key, err := keys.Issue(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := links.Create(ctx, shortener.Link{Code: "bad", URL: "https://example.com", CreatedAt: time.Now(), OwnerID: key.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	got, err := links.SetDisabled(ctx, "bad", at)
+	if err != nil || !got.DisabledAt.Equal(at) {
+		t.Fatalf("SetDisabled = %+v, %v", got, err)
+	}
+	if got, _ := links.Get(ctx, "bad"); !got.DisabledAt.Equal(at) {
+		t.Fatalf("Get after disable = %+v", got)
+	}
+	if got, err := links.SetDisabled(ctx, "bad", time.Time{}); err != nil || got.Disabled() {
+		t.Fatalf("re-enable = %+v, %v", got, err)
+	}
+	if _, err := links.SetDisabled(ctx, "nope", at); !errors.Is(err, shortener.ErrNotFound) {
+		t.Fatalf("SetDisabled unknown: %v", err)
+	}
+
+	if err := links.ForceDelete(ctx, "bad"); err != nil {
+		t.Fatal(err)
+	}
+	if err := links.ForceDelete(ctx, "bad"); !errors.Is(err, shortener.ErrNotFound) {
+		t.Fatalf("second ForceDelete: %v", err)
+	}
+}

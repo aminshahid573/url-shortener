@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -185,5 +186,29 @@ func TestMethodNotAllowed(t *testing.T) {
 	rec := do(t, h, http.MethodPut, "/api/v1/links", "")
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want 405", rec.Code)
+	}
+}
+
+type disabler interface {
+	Disable(ctx context.Context, code string, disabled bool) (shortener.Link, error)
+}
+
+func TestDisabledLinkRedirect(t *testing.T) {
+	svc := shortener.NewService(memory.NewLinkStore())
+	h := NewRouter(Options{Links: svc, BaseURL: testBaseURL, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	do(t, h, http.MethodPost, "/api/v1/links", `{"url":"https://example.com","alias":"spam"}`)
+
+	var d disabler = svc
+	if _, err := d.Disable(context.Background(), "spam", true); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := do(t, h, http.MethodGet, "/spam", "")
+	if rec.Code != http.StatusGone || decode[errorBody](t, rec).Error.Code != "link_disabled" {
+		t.Fatalf("redirect of disabled link: %d %s", rec.Code, rec.Body)
+	}
+	got := decode[linkResponse](t, do(t, h, http.MethodGet, "/api/v1/links/spam", ""))
+	if got.DisabledAt == nil {
+		t.Fatal("API response does not show disabled_at")
 	}
 }

@@ -61,11 +61,12 @@ type createLinkRequest struct {
 }
 
 type linkResponse struct {
-	Code      string     `json:"code"`
-	ShortURL  string     `json:"short_url"`
-	URL       string     `json:"url"`
-	CreatedAt time.Time  `json:"created_at"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Code       string     `json:"code"`
+	ShortURL   string     `json:"short_url"`
+	URL        string     `json:"url"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	DisabledAt *time.Time `json:"disabled_at,omitempty"`
 }
 
 func (h *linkHandler) toResponse(l shortener.Link) linkResponse {
@@ -78,6 +79,10 @@ func (h *linkHandler) toResponse(l shortener.Link) linkResponse {
 	if !l.ExpiresAt.IsZero() {
 		exp := l.ExpiresAt
 		resp.ExpiresAt = &exp
+	}
+	if l.Disabled() {
+		dis := l.DisabledAt
+		resp.DisabledAt = &dis
 	}
 	return resp
 }
@@ -250,6 +255,8 @@ func classify(err error) (status int, detail errorDetail, ok bool) {
 		return http.StatusNotFound, errorDetail{Code: "not_found", Message: "link not found"}, true
 	case errors.Is(err, shortener.ErrExpired):
 		return http.StatusGone, errorDetail{Code: "expired", Message: "link has expired"}, true
+	case errors.Is(err, shortener.ErrDisabled):
+		return http.StatusGone, errorDetail{Code: "link_disabled", Message: "link has been disabled"}, true
 	case errors.Is(err, shortener.ErrCodeTaken):
 		return http.StatusConflict, errorDetail{Code: "alias_taken", Message: "alias is already in use"}, true
 	default:

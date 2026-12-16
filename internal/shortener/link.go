@@ -16,6 +16,13 @@ type Link struct {
 	// OwnerID is the API key that created the link, or empty when
 	// authentication is disabled.
 	OwnerID string
+	// DisabledAt is set when an administrator has taken the link down, for
+	// example for abuse. Disabled links do not redirect.
+	DisabledAt time.Time
+}
+
+func (l Link) Disabled() bool {
+	return !l.DisabledAt.IsZero()
 }
 
 func (l Link) Expired(now time.Time) bool {
@@ -26,6 +33,7 @@ var (
 	ErrNotFound  = errors.New("link not found")
 	ErrCodeTaken = errors.New("short code already in use")
 	ErrExpired   = errors.New("link has expired")
+	ErrDisabled  = errors.New("link has been disabled")
 )
 
 // ValidationError describes invalid input for a single field.

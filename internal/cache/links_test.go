@@ -222,3 +222,28 @@ func TestUpdateInvalidates(t *testing.T) {
 		t.Fatalf("Get after update = %+v, %v", got, err)
 	}
 }
+
+func TestDisableInvalidates(t *testing.T) {
+	c, _, _ := newTestCache(t, Config{})
+	ctx := context.Background()
+
+	if err := c.Create(ctx, shortener.Link{Code: "abuse", URL: "https://example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(ctx, "abuse"); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := c.SetDisabled(ctx, "abuse", at); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Get(ctx, "abuse")
+	if err != nil || !got.DisabledAt.Equal(at) {
+		t.Fatalf("Get after disable = %+v, %v", got, err)
+	}
+	// The disabled state must survive a round trip through the cache.
+	got, err = c.Get(ctx, "abuse")
+	if err != nil || !got.Disabled() {
+		t.Fatalf("cached copy lost the disabled state: %+v, %v", got, err)
+	}
+}
