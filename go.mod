@@ -2,6 +2,9 @@ module github.com/aminshahid573/url-shortener
 
 go 1.26.0
 
+// npm packages sometimes ship Go files; keep them out of ./...
+ignore ./web/node_modules
+
 require (
 	github.com/exaring/otelpgx v0.14.0
 	github.com/jackc/pgx/v5 v5.13.0

@@ -84,6 +84,35 @@ jobs:
       - name: Lint OpenAPI document
         run: npx --yes @redocly/cli@1 lint api/openapi.yaml
 
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Check formatting
+        run: npm run format:check
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Build and smoke test the image
+        run: |
+          docker build -t url-shortener-web:ci .
+          docker run -d --name web -p 3000:8080 --add-host app:127.0.0.1 url-shortener-web:ci
+          for _ in $(seq 1 20); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 0.5; done
+          curl -sfI http://localhost:3000/links/anything | grep -i '^content-security-policy'
+          curl -sf http://localhost:3000/settings | grep -q '<div id="root">'
+
   e2e:
     runs-on: ubuntu-latest
     needs: test

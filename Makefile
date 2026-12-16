@@ -2,7 +2,7 @@ PKG     := ./...
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: all build run test cover bench fuzz lint fmt vet tidy clean up down k8s load spike
+.PHONY: all build run test cover bench fuzz lint fmt vet tidy clean up down k8s load spike web web-check
 
 all: fmt vet test build
 
@@ -11,6 +11,13 @@ build:
 
 run:
 	LOG_FORMAT=text go run ./cmd/server
+
+# The frontend dev server on http://localhost:3000. Start the API first.
+web:
+	cd web && npm install && npm run dev
+
+web-check:
+	cd web && npm ci && npm run check
 
 test:
 	go test -race -count=1 $(PKG)
