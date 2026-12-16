@@ -47,7 +47,7 @@ down:
 	docker compose down
 
 k8s:
-	@for overlay in deploy/k8s/overlays/*/; do \
+	@for overlay in deploy/k8s/overlays/*/ deploy/argocd/; do \
 		echo "==> $$overlay"; \
 		kustomize build "$$overlay" | kubeconform -strict -summary -kubernetes-version 1.31.0 -ignore-missing-schemas; \
 	done

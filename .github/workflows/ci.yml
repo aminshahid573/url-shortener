@@ -96,7 +96,7 @@ jobs:
             | tar -xz -C /usr/local/bin kubeconform
       - name: Validate manifests
         run: |
-          for overlay in deploy/k8s/overlays/*/; do
+          for overlay in deploy/k8s/overlays/*/ deploy/argocd/; do
             echo "==> $overlay"
             kubectl kustomize "$overlay" | kubeconform -strict -summary \
               -kubernetes-version 1.31.0 \

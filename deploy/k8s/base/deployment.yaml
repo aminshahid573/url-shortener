@@ -3,7 +3,8 @@ kind: Deployment
 metadata:
   name: url-shortener
 spec:
-  replicas: 3
+  # No replicas: the HorizontalPodAutoscaler owns the count. Setting it here
+  # would reset the scale on every apply or GitOps sync.
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate

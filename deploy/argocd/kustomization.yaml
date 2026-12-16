@@ -1,0 +1,9 @@
+# Register the applications with an Argo CD installed in the argocd namespace:
+#
+#   kubectl apply -k deploy/argocd
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - project.yaml
+  - applications.yaml

@@ -43,13 +43,6 @@ patches:
         path: /data/LOG_LEVEL
         value: debug
   - target:
-      kind: Deployment
-      name: url-shortener
-    patch: |-
-      - op: replace
-        path: /spec/replicas
-        value: 1
-  - target:
       kind: HorizontalPodAutoscaler
       name: url-shortener
     patch: |-

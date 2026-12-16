@@ -1,0 +1,55 @@
+# One application per overlay. Production follows the image tag pinned in
+# deploy/k8s/overlays/production, so a release is a reviewed commit that
+# changes that tag; Argo CD then rolls it out and reverts any manual drift.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: url-shortener-production
+  namespace: argocd
+spec:
+  project: url-shortener
+  source:
+    repoURL: https://github.com/aminshahid573/url-shortener.git
+    targetRevision: main
+    path: deploy/k8s/overlays/production
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: url-shortener
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      # Delete removed objects only after everything else is healthy.
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: url-shortener-dev
+  namespace: argocd
+  # Deleting the dev application also deletes what it deployed.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: url-shortener
+  source:
+    repoURL: https://github.com/aminshahid573/url-shortener.git
+    targetRevision: main
+    path: deploy/k8s/overlays/dev
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: url-shortener-dev
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

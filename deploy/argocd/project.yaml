@@ -1,0 +1,22 @@
+# Limits what the url-shortener applications may deploy: only this
+# repository, only into their own namespaces, and no cluster-wide objects
+# other than those namespaces.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: url-shortener
+  namespace: argocd
+spec:
+  description: url-shortener environments
+  sourceRepos:
+    - https://github.com/aminshahid573/url-shortener.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: url-shortener
+    - server: https://kubernetes.default.svc
+      namespace: url-shortener-dev
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  orphanedResources:
+    warn: true
