@@ -2,30 +2,34 @@
 
 [![CI](https://github.com/aminshahid573/url-shortener/actions/workflows/ci.yml/badge.svg)](https://github.com/aminshahid573/url-shortener/actions/workflows/ci.yml)
 
-A URL shortener written in Go. It stores links in PostgreSQL, uses Redis for
-caching and click tracking, and runs on Docker or Kubernetes.
+A URL shortener with a Go API, a small web frontend and an admin panel. Links
+live in PostgreSQL; Redis handles caching and click tracking.
 
-- Short links with random codes or custom aliases, optional expiry
-- Split links that divide traffic between destinations for A/B tests
-- Click stats per day, referrer, device and variant, plus unique visitors
-  counted without storing IP addresses (bots are ignored)
-- API keys, rate limiting and safe retries with `Idempotency-Key`
-- Batch create, QR codes, cursor pagination
-- Admin panel for moderation, API keys and an audit log
-- Prometheus metrics, OpenTelemetry tracing, structured logs
-- Terraform for AWS, Kubernetes manifests and Argo CD applications
+What it does:
 
-## Quick start
+- short links with random codes or your own alias, optional expiry
+- split links that send visitors to different URLs, for A/B tests
+- stats per day, referrer, device and variant, and unique visitors without
+  storing IP addresses
+- API keys, rate limits, batch create, QR codes
+- an admin panel to take down abusive links and manage keys
 
-You need Docker.
+## Run it
+
+With Docker:
 
 ```sh
 git clone https://github.com/aminshahid573/url-shortener.git
 cd url-shortener
-make up
+docker compose up --build
 ```
 
-Create a link and follow it:
+- Frontend: http://localhost:3000
+- API: http://localhost:8080
+- Admin panel: http://localhost:8081 (create an account first, see
+  [getting started](docs/getting-started.md#admin-panel))
+
+Or try the API from a terminal:
 
 ```sh
 curl -X POST localhost:8080/api/v1/links \
@@ -33,36 +37,29 @@ curl -X POST localhost:8080/api/v1/links \
   -d '{"url": "https://go.dev", "alias": "golang"}'
 
 curl -i localhost:8080/golang
-```
-
-See its stats:
-
-```sh
 curl localhost:8080/api/v1/links/golang/stats
 ```
 
-Stop it with `make down`.
+To run it without Docker, see [getting started](docs/getting-started.md).
 
 ## Docs
 
-- [Getting started](docs/getting-started.md): run it with or without Docker, create API keys
-- [API](docs/api.md): every endpoint with examples
-- [Configuration](docs/configuration.md): all environment variables
-- [Architecture](docs/architecture.md): how it works and why
-- [Deployment](docs/deployment.md): Docker, Kubernetes, AWS, Argo CD and releases
-- [Operations](docs/operations.md): metrics, alerts, tracing and troubleshooting
-- [Development](docs/development.md): tests, fuzzing, benchmarks and CI
+- [Getting started](docs/getting-started.md): running locally, API keys, admin accounts
+- [API](docs/api.md)
+- [Configuration](docs/configuration.md)
+- [How it works](docs/architecture.md)
+- [Deployment](docs/deployment.md): Kubernetes, AWS, Argo CD, releases
+- [Operations](docs/operations.md): metrics, alerts, troubleshooting
+- [Development](docs/development.md): tests, the frontend, CI
 
-The API is also described in [`api/openapi.yaml`](api/openapi.yaml).
+## Layout
 
-## Development
-
-Requires Go 1.26 or newer.
-
-```sh
-make run     # run with in-memory storage
-make test    # run the tests
-make lint    # run golangci-lint
 ```
-
-More in [docs/development.md](docs/development.md).
+cmd/          server and keyctl (API keys and admin accounts)
+internal/     the Go code
+web/          the frontend (React, TypeScript)
+api/          OpenAPI spec
+deploy/       Kubernetes, Argo CD and Terraform
+test/e2e/     end-to-end test on a kind cluster
+loadtest/     k6 scripts
+```

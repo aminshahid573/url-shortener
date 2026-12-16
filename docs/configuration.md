@@ -1,114 +1,96 @@
 # Configuration
 
-Everything is set with environment variables. The server checks them all at
-startup and refuses to start if any are wrong, listing every problem at once.
-
-`.env.example` has a starting point for local development.
-
-Durations use Go syntax: `500ms`, `30s`, `5m`, `1h`.
+Everything is an environment variable. The server checks them all at startup
+and lists every mistake before it exits. Durations look like `500ms`, `30s`,
+`5m`, `1h`.
 
 ## General
 
-| Variable | Default | Description |
+| Variable | Default | |
 | --- | --- | --- |
-| `APP_ENV` | `development` | Set to `production` in production. This turns on authentication by default and makes `DATABASE_URL` required. |
-| `BASE_URL` | `http://localhost:8080` | Public address of the service. Used to build short URLs and to stop people from shortening links to the shortener itself. |
+| `APP_ENV` | `development` | `production` turns on API keys and makes `DATABASE_URL` required |
+| `BASE_URL` | `http://localhost:8080` | public address, used to build short URLs |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `LOG_FORMAT` | `json` | `json` or `text` |
 
-## HTTP server
+## HTTP
 
-| Variable | Default | Description |
+| Variable | Default | |
 | --- | --- | --- |
-| `HTTP_ADDR` | `:8080` | Address to listen on |
-| `HTTP_READ_TIMEOUT` | `5s` | Time allowed to read a whole request |
-| `HTTP_READ_HEADER_TIMEOUT` | `2s` | Time allowed to read request headers |
-| `HTTP_WRITE_TIMEOUT` | `10s` | Time allowed to write a response |
-| `HTTP_IDLE_TIMEOUT` | `60s` | How long idle keep-alive connections stay open |
-| `HTTP_SHUTDOWN_TIMEOUT` | `15s` | On shutdown, how long to wait for running requests to finish |
-| `TRUSTED_PROXIES` | | Comma separated IPs or CIDRs of your load balancer, e.g. `10.0.0.0/8`. Only these may set `X-Forwarded-For`. Leave empty if clients connect directly. |
+| `HTTP_ADDR` | `:8080` | where the API listens |
+| `HTTP_READ_TIMEOUT` | `5s` | time to read a request |
+| `HTTP_READ_HEADER_TIMEOUT` | `2s` | time to read the headers |
+| `HTTP_WRITE_TIMEOUT` | `10s` | time to write a response |
+| `HTTP_IDLE_TIMEOUT` | `60s` | how long idle connections stay open |
+| `HTTP_SHUTDOWN_TIMEOUT` | `15s` | how long to let requests finish on shutdown |
+| `TRUSTED_PROXIES` | | IPs or CIDRs of your load balancer, comma separated. Only these may set `X-Forwarded-For`. |
 
 ## PostgreSQL
 
-| Variable | Default | Description |
+| Variable | Default | |
 | --- | --- | --- |
-| `DATABASE_URL` | | Connection string, e.g. `postgres://user:pass@host:5432/db?sslmode=require`. Without it, data is kept in memory. |
-| `DATABASE_MAX_CONNS` | `10` | Connection pool size per instance (1 to 1000) |
-| `DATABASE_AUTO_MIGRATE` | `true` | Apply migrations on startup. Turn off if you run `server migrate` separately. |
-| `CLICK_RETENTION_MONTHS` | `0` | Whole months of raw clicks to keep before the current one; older monthly partitions are dropped. `0` keeps everything. Stats are not affected, they live in separate tables. |
+| `DATABASE_URL` | | e.g. `postgres://user:pass@host:5432/db?sslmode=require`. Without it, data stays in memory. |
+| `DATABASE_MAX_CONNS` | `10` | connections per server |
+| `DATABASE_AUTO_MIGRATE` | `true` | run migrations on startup; turn off if you run `server migrate` yourself |
+| `CLICK_RETENTION_MONTHS` | `0` | months of raw clicks to keep before the current one; `0` keeps them all. Stats aren't affected. |
 
 ## Redis
 
-Redis is optional. Without it, caching, rate limits and idempotency keys work
-per instance only, and clicks are buffered in memory.
+Optional. Without it, the cache, rate limits and idempotency keys are per
+server, and clicks are buffered in memory.
 
-| Variable | Default | Description |
+| Variable | Default | |
 | --- | --- | --- |
 | `REDIS_URL` | | e.g. `redis://localhost:6379/0`, or `rediss://` for TLS |
-| `CACHE_TTL` | `1h` | How long a link stays in the cache. Never longer than the link's expiry. |
-| `CACHE_NEGATIVE_TTL` | `30s` | How long a missing code is remembered as missing |
+| `CACHE_TTL` | `1h` | how long a link stays cached |
+| `CACHE_NEGATIVE_TTL` | `30s` | how long an unknown code stays cached as unknown |
 
-The URL can also carry go-redis options such as `?dial_timeout=2s`. If you
-don't set them, the service uses short timeouts (1s to connect, 500ms to read
-and write) so a slow Redis does not slow down requests.
+go-redis options such as `?dial_timeout=2s` can go in the URL. By default the
+timeouts are short (1s to connect, 500ms to read or write).
 
-## Authentication
+## API keys and rate limits
 
-| Variable | Default | Description |
+| Variable | Default | |
 | --- | --- | --- |
-| `AUTH_ENABLED` | `true` in production, `false` otherwise | Require an API key on `/api/v1` routes. Needs `DATABASE_URL`. |
+| `AUTH_ENABLED` | on in production | require an API key on `/api/v1`; needs PostgreSQL |
+| `RATE_LIMIT_ENABLED` | `true` | limit how fast links can be created |
+| `RATE_LIMIT_REQUESTS` | `100` | links per window, per key or IP |
+| `RATE_LIMIT_WINDOW` | `1m` | time for the quota to refill |
 
 ## Admin panel
 
-The panel needs PostgreSQL; without `DATABASE_URL` it is not started.
+Needs PostgreSQL. Don't expose it to the internet.
 
-| Variable | Default | Description |
+| Variable | Default | |
 | --- | --- | --- |
-| `ADMIN_ADDR` | `:8081` | Address for the admin panel. Set to empty to turn it off. Do not expose it to the internet. |
-| `ADMIN_SECURE_COOKIE` | `true` in production, `false` otherwise | Mark the session cookie `Secure`. Leave it on whenever the panel is reached over HTTPS. |
-
-## Rate limiting
-
-Applies to creating links only.
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `RATE_LIMIT_ENABLED` | `true` | Turn rate limiting on or off |
-| `RATE_LIMIT_REQUESTS` | `100` | Links one client may create per window. A batch counts each link. |
-| `RATE_LIMIT_WINDOW` | `1m` | Time for the full quota to refill |
-
-Clients can burst up to the full quota at once, then it refills evenly over
-the window. With Redis, all instances share one limit per client.
+| `ADMIN_ADDR` | `:8081` | where the panel listens; empty turns it off |
+| `ADMIN_SECURE_COOKIE` | on in production | mark the session cookie `Secure`; keep it on behind HTTPS |
 
 ## Click tracking
 
-| Variable | Default | Description |
+| Variable | Default | |
 | --- | --- | --- |
-| `ANALYTICS_BUFFER_SIZE` | `10000` | Clicks held in memory before new ones are dropped |
-| `ANALYTICS_BATCH_SIZE` | `500` | Clicks saved per database write |
-| `ANALYTICS_FLUSH_INTERVAL` | `2s` | Longest a click waits before being saved. Only used without Redis. |
-| `UNIQUE_VISITORS` | `true` | Count distinct visitors per link and day, and keep each visitor on one variant of a split link for the day. Counts live in Redis when it is set, in memory otherwise. |
+| `UNIQUE_VISITORS` | `true` | count unique visitors and keep visitors on one variant of a split link |
+| `ANALYTICS_BUFFER_SIZE` | `10000` | clicks held in memory before new ones are dropped |
+| `ANALYTICS_BATCH_SIZE` | `500` | clicks per database write |
+| `ANALYTICS_FLUSH_INTERVAL` | `2s` | longest a click waits to be written (without Redis) |
 
 ## Metrics and tracing
 
-| Variable | Default | Description |
+| Variable | Default | |
 | --- | --- | --- |
-| `METRICS_ADDR` | `:9090` | Address for Prometheus `/metrics`. Set to empty to turn it off. |
-| `TRACING_ENABLED` | on if an OTLP endpoint is set | Send OpenTelemetry traces |
-| `TRACING_SAMPLE_RATIO` | `0.1` | Share of new traces to keep, from 0 to 1. Traces started by a caller follow the caller's choice. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | | Where to send traces, e.g. `http://otel-collector:4318` |
+| `METRICS_ADDR` | `:9090` | Prometheus `/metrics`; empty turns it off |
+| `TRACING_ENABLED` | on if an endpoint is set | send OpenTelemetry traces |
+| `TRACING_SAMPLE_RATIO` | `0.1` | share of new traces to keep |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | | e.g. `http://otel-collector:4318` |
 
-Any other standard `OTEL_*` variable works too, such as
-`OTEL_EXPORTER_OTLP_HEADERS` or `OTEL_RESOURCE_ATTRIBUTES`.
+Other `OTEL_*` variables work as usual.
 
-## Production checklist
+## Before going to production
 
-- `APP_ENV=production`
-- `BASE_URL` set to your real domain
-- `DATABASE_URL` and `REDIS_URL` set, ideally with TLS
-- `TRUSTED_PROXIES` set to your load balancer's addresses
-- At least one API key created with `keyctl`
-- An admin account created with `keyctl admin create`, and `ADMIN_ADDR`
-  reachable only from inside your network
-- `CLICK_RETENTION_MONTHS` set if raw clicks should not be kept forever
-- Something scraping `METRICS_ADDR`
+- `APP_ENV=production` and the real `BASE_URL`
+- `DATABASE_URL` and `REDIS_URL` with TLS
+- `TRUSTED_PROXIES` set to your load balancer
+- an API key (`keyctl create`) and an admin account (`keyctl admin create`)
+- `ADMIN_ADDR` reachable only from your own network
+- something scraping `METRICS_ADDR`

@@ -1,165 +1,109 @@
 # Getting started
 
-There are three ways to run the service:
-
-1. With Docker Compose. Everything is included.
-2. With Go only. Data is kept in memory and lost when you stop the server.
-3. With Go, PostgreSQL and Redis installed on your machine.
-
-## With Docker Compose
+## With Docker
 
 ```sh
-make up
+docker compose up --build
 ```
 
-This starts the app, PostgreSQL and Redis.
+This starts the API, the frontend, PostgreSQL and Redis.
 
-- API: http://localhost:8080
-- Admin panel: http://localhost:8081 (see [below](#admin-panel) for an account)
-- Metrics: http://localhost:9090/metrics
+| What | Where |
+| --- | --- |
+| Frontend | http://localhost:3000 |
+| API | http://localhost:8080 |
+| Admin panel | http://localhost:8081 |
+| Metrics | http://localhost:9090/metrics |
 
-Check that it is ready:
+Stop it with `docker compose down`. Add `-v` to delete the data too.
+
+## Without Docker
+
+Works on Linux, macOS and Windows. You need [Go 1.26 or newer](https://go.dev/dl/).
+
+The quickest way keeps everything in memory, so it is gone when you stop the
+server:
 
 ```sh
-curl localhost:8080/readyz
+go run ./cmd/server
 ```
 
-To also run Jaeger for traces (UI on http://localhost:16686):
+For the real thing, you also need PostgreSQL and Redis. Any recent version
+works, and [Valkey](https://valkey.io) works in place of Redis. Install them
+with your usual package manager or installer. If you have Docker, this is
+quicker:
 
 ```sh
-TRACING_ENABLED=true docker compose --profile tracing up --build -d
+docker run -d --name shortener-db -p 5432:5432 \
+  -e POSTGRES_USER=shortener -e POSTGRES_PASSWORD=shortener -e POSTGRES_DB=shortener \
+  postgres:17-alpine
+docker run -d --name shortener-redis -p 6379:6379 redis:8-alpine
 ```
 
-Stop everything with `make down`.
-
-## With Go only
+If you installed PostgreSQL yourself, create the user and database:
 
 ```sh
-make run
+psql -U postgres -c "CREATE USER shortener WITH PASSWORD 'shortener'"
+psql -U postgres -c "CREATE DATABASE shortener OWNER shortener"
 ```
 
-No database is needed. This is the fastest way to try the API, but links and
-stats disappear when the server stops.
-
-## With PostgreSQL and Redis
-
-Install them. On Arch Linux:
+Then point the server at them and start it. Tables are created on the
+first start.
 
 ```sh
-sudo pacman -S go postgresql valkey
-sudo -iu postgres initdb -D /var/lib/postgres/data
-sudo systemctl enable --now postgresql valkey
+export DATABASE_URL='postgres://shortener:shortener@localhost:5432/shortener?sslmode=disable'
+export REDIS_URL='redis://localhost:6379/0'
+go run ./cmd/server
 ```
 
-Valkey is a drop-in replacement for Redis. Plain Redis works too.
+On Windows PowerShell, set the variables with `$env:DATABASE_URL = '...'`
+instead of `export`.
 
-Create a database:
+`.env.example` lists the other settings you may want; see
+[configuration.md](configuration.md) for all of them.
+
+### The frontend
+
+You need [Node.js 22 or newer](https://nodejs.org). With the API running:
 
 ```sh
-sudo -iu postgres psql -c "CREATE USER shortener WITH PASSWORD 'shortener';"
-sudo -iu postgres psql -c "CREATE DATABASE shortener OWNER shortener;"
+cd web
+npm install
+npm run dev
 ```
 
-Load the example settings and run:
-
-```sh
-cp .env.example .env
-set -a; source .env; set +a
-make run
-```
-
-The server does not read `.env` by itself, so run the `source` line in every
-new terminal. Tables are created on first start.
-
-## Your first requests
-
-Create a link:
-
-```sh
-curl -X POST localhost:8080/api/v1/links \
-  -H 'Content-Type: application/json' \
-  -d '{"url": "https://go.dev"}'
-```
-
-```json
-{
-  "code": "aB3xY9k",
-  "short_url": "http://localhost:8080/aB3xY9k",
-  "url": "https://go.dev",
-  "created_at": "2026-12-16T06:00:00Z"
-}
-```
-
-Open the `short_url` in a browser, or:
-
-```sh
-curl -i localhost:8080/aB3xY9k
-```
-
-See [api.md](api.md) for everything else.
+Open http://localhost:3000. It forwards API calls to `localhost:8080`; set
+`API_URL` to use another address.
 
 ## API keys
 
-Authentication is off by default during development and on in production.
-Turn it on with `AUTH_ENABLED=true`. It needs PostgreSQL, because keys are
-stored there.
-
-Create a key with `keyctl`:
+Keys are only needed when authentication is on: `AUTH_ENABLED=true`, which is
+the default in production. Keys are stored in PostgreSQL.
 
 ```sh
-# Docker Compose
-docker compose run --rm --entrypoint /keyctl app create -name laptop
-
-# Without Docker
 go run ./cmd/keyctl create -name laptop
+# with Docker:
+docker compose exec app /keyctl create -name laptop
 ```
 
-The key is printed once. Save it, it cannot be shown again.
+The key is printed once. Paste it into the frontend's Settings page, or send
+it as `Authorization: Bearer usk_...`. A key only sees the links it created.
 
-Send it with every API request:
-
-```sh
-curl localhost:8080/api/v1/links \
-  -H "Authorization: Bearer usk_..."
-```
-
-Other `keyctl` commands:
-
-```sh
-go run ./cmd/keyctl list
-go run ./cmd/keyctl revoke -id <id>
-```
-
-A key only sees the links it created. Redirects never need a key.
+`keyctl list` shows your keys and `keyctl revoke -id <id>` turns one off.
 
 ## Admin panel
 
-The admin panel shows totals and charts, lets you search links, disable or
-delete abusive ones, manage API keys, and records every change in an audit
-log. It listens on its own port, 8081 by default, and needs PostgreSQL.
-
-Create an account. The password (12 characters or more) is read from the
-first line of standard input, so it never shows up in your shell history or
-the process list:
+The admin panel needs PostgreSQL. Create an account first. The password must
+be at least 12 characters; type it and press Enter.
 
 ```sh
-# Docker Compose
-docker compose run --rm -T --entrypoint /keyctl app admin create -username shahid
-
-# Without Docker
 go run ./cmd/keyctl admin create -username shahid
+# with Docker:
+docker compose exec -it app /keyctl admin create -username shahid
 ```
 
-Type the password and press Enter, then sign in at http://localhost:8081.
+Then sign in at http://localhost:8081. From there you can disable or delete
+links, create and revoke API keys, and read the audit log.
 
-Other admin commands:
-
-```sh
-go run ./cmd/keyctl admin list
-go run ./cmd/keyctl admin passwd -username shahid   # also signs out their sessions
-go run ./cmd/keyctl admin delete -username shahid
-```
-
-Docker Compose binds the panel to localhost only. In Kubernetes it has no
-Service or Ingress; reach it with
-`kubectl -n url-shortener port-forward deploy/url-shortener 8081`.
+Other commands: `keyctl admin list`, `keyctl admin passwd -username shahid`
+and `keyctl admin delete -username shahid`.
