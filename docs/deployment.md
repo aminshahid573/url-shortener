@@ -93,11 +93,42 @@ The production overlay uses a `ServiceMonitor` and a `PrometheusRule`, which
 need the Prometheus Operator. It also assumes the nginx ingress controller and
 cert-manager with an issuer named `letsencrypt`.
 
-Create the first API key from inside the cluster:
+Create the first API key and an admin account from inside the cluster. The
+admin password is read from standard input:
 
 ```sh
 kubectl -n url-shortener exec deploy/url-shortener -- /keyctl create -name admin
+kubectl -n url-shortener exec -i deploy/url-shortener -- /keyctl admin create -username shahid
 ```
+
+The admin panel has no Service or Ingress on purpose. Reach it through a
+port-forward, or put it behind your VPN or an authenticating proxy:
+
+```sh
+kubectl -n url-shortener port-forward deploy/url-shortener 8081
+```
+
+### On AWS
+
+[`deploy/terraform/aws`](../deploy/terraform/aws) creates everything the
+production overlay needs: a VPC across three zones, an EKS cluster, Multi-AZ
+PostgreSQL on RDS and Valkey on ElastiCache, locked down so only the cluster
+can reach them. Its [README](../deploy/terraform/aws/README.md) walks through
+applying it and wiring the database password, which RDS rotates, into the
+cluster with External Secrets Operator.
+
+### GitOps with Argo CD
+
+[`deploy/argocd`](../deploy/argocd) registers both overlays with Argo CD:
+
+```sh
+kubectl apply -k deploy/argocd
+```
+
+Argo CD then keeps each namespace in step with `main`: it applies changes,
+removes deleted objects and undoes manual edits. The project only allows
+this repository and the two url-shortener namespaces. A production release
+is a commit that changes the image tag in `overlays/production`.
 
 ### What the manifests do
 
@@ -107,7 +138,8 @@ kubectl -n url-shortener exec deploy/url-shortener -- /keyctl create -name admin
 - Before a pod stops, it waits 5 seconds so the load balancer stops sending
   it traffic, then finishes running requests.
 - 3 to 20 replicas, scaled on CPU. Scaling down is slow on purpose, since
-  traffic to short links comes in bursts.
+  traffic to short links comes in bursts. The Deployment does not set a
+  replica count, so applying or syncing never undoes the autoscaler.
 - At most one pod is taken down at a time during node maintenance.
 - Pods are spread across zones and nodes.
 - Containers run as non-root with a read-only filesystem and no extra
@@ -116,7 +148,8 @@ kubectl -n url-shortener exec deploy/url-shortener -- /keyctl create -name admin
 - A network policy only lets in traffic from the ingress controller and
   Prometheus.
 
-CI checks every overlay against the Kubernetes schemas on each push.
+CI checks every overlay against the Kubernetes schemas on each push, and
+deploys the dev overlay to a kind cluster for an end-to-end test.
 
 ## Releases
 
@@ -147,10 +180,17 @@ cosign verify ghcr.io/aminshahid573/url-shortener:1.0.0 \
 
 ## Upgrading
 
-The migrations so far are backward compatible: they add tables, columns and
-indexes, and never remove anything the previous version uses. So the old
-version keeps working while the new one rolls out, and rolling updates need
-no downtime. Keep it that way when adding migrations.
+Migrations are written so the previous version keeps working while the new
+one rolls out: they add tables, columns and indexes, and never remove
+anything the old version reads. Keep it that way when adding migrations.
+
+One exception: `0009_partition_clicks` changes the unique index the old
+version uses to skip duplicate clicks, so old pods cannot save clicks until
+they are replaced. With Redis nothing is lost: their clicks stay in the
+stream and new pods pick them up about 30 seconds later. Without Redis, the
+few clicks buffered in old pods during the rollout are dropped. On a large
+`clicks` table, run `server migrate` before rolling out: it also splits
+existing rows into monthly partitions, which can take a while.
 
 To run migrations yourself instead of on startup, set
 `DATABASE_AUTO_MIGRATE=false` and run:

@@ -15,6 +15,7 @@ make up
 This starts the app, PostgreSQL and Redis.
 
 - API: http://localhost:8080
+- Admin panel: http://localhost:8081 (see [below](#admin-panel) for an account)
 - Metrics: http://localhost:9090/metrics
 
 Check that it is ready:
@@ -130,3 +131,35 @@ go run ./cmd/keyctl revoke -id <id>
 ```
 
 A key only sees the links it created. Redirects never need a key.
+
+## Admin panel
+
+The admin panel shows totals and charts, lets you search links, disable or
+delete abusive ones, manage API keys, and records every change in an audit
+log. It listens on its own port, 8081 by default, and needs PostgreSQL.
+
+Create an account. The password (12 characters or more) is read from the
+first line of standard input, so it never shows up in your shell history or
+the process list:
+
+```sh
+# Docker Compose
+docker compose run --rm -T --entrypoint /keyctl app admin create -username shahid
+
+# Without Docker
+go run ./cmd/keyctl admin create -username shahid
+```
+
+Type the password and press Enter, then sign in at http://localhost:8081.
+
+Other admin commands:
+
+```sh
+go run ./cmd/keyctl admin list
+go run ./cmd/keyctl admin passwd -username shahid   # also signs out their sessions
+go run ./cmd/keyctl admin delete -username shahid
+```
+
+Docker Compose binds the panel to localhost only. In Kubernetes it has no
+Service or Ingress; reach it with
+`kubectl -n url-shortener port-forward deploy/url-shortener 8081`.

@@ -35,6 +35,7 @@ Durations use Go syntax: `500ms`, `30s`, `5m`, `1h`.
 | `DATABASE_URL` | | Connection string, e.g. `postgres://user:pass@host:5432/db?sslmode=require`. Without it, data is kept in memory. |
 | `DATABASE_MAX_CONNS` | `10` | Connection pool size per instance (1 to 1000) |
 | `DATABASE_AUTO_MIGRATE` | `true` | Apply migrations on startup. Turn off if you run `server migrate` separately. |
+| `CLICK_RETENTION_MONTHS` | `0` | Whole months of raw clicks to keep before the current one; older monthly partitions are dropped. `0` keeps everything. Stats are not affected, they live in separate tables. |
 
 ## Redis
 
@@ -57,6 +58,15 @@ and write) so a slow Redis does not slow down requests.
 | --- | --- | --- |
 | `AUTH_ENABLED` | `true` in production, `false` otherwise | Require an API key on `/api/v1` routes. Needs `DATABASE_URL`. |
 
+## Admin panel
+
+The panel needs PostgreSQL; without `DATABASE_URL` it is not started.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `ADMIN_ADDR` | `:8081` | Address for the admin panel. Set to empty to turn it off. Do not expose it to the internet. |
+| `ADMIN_SECURE_COOKIE` | `true` in production, `false` otherwise | Mark the session cookie `Secure`. Leave it on whenever the panel is reached over HTTPS. |
+
 ## Rate limiting
 
 Applies to creating links only.
@@ -77,6 +87,7 @@ the window. With Redis, all instances share one limit per client.
 | `ANALYTICS_BUFFER_SIZE` | `10000` | Clicks held in memory before new ones are dropped |
 | `ANALYTICS_BATCH_SIZE` | `500` | Clicks saved per database write |
 | `ANALYTICS_FLUSH_INTERVAL` | `2s` | Longest a click waits before being saved. Only used without Redis. |
+| `UNIQUE_VISITORS` | `true` | Count distinct visitors per link and day, and keep each visitor on one variant of a split link for the day. Counts live in Redis when it is set, in memory otherwise. |
 
 ## Metrics and tracing
 
@@ -97,4 +108,7 @@ Any other standard `OTEL_*` variable works too, such as
 - `DATABASE_URL` and `REDIS_URL` set, ideally with TLS
 - `TRUSTED_PROXIES` set to your load balancer's addresses
 - At least one API key created with `keyctl`
+- An admin account created with `keyctl admin create`, and `ADMIN_ADDR`
+  reachable only from inside your network
+- `CLICK_RETENTION_MONTHS` set if raw clicks should not be kept forever
 - Something scraping `METRICS_ADDR`

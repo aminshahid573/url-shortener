@@ -6,10 +6,14 @@ A URL shortener written in Go. It stores links in PostgreSQL, uses Redis for
 caching and click tracking, and runs on Docker or Kubernetes.
 
 - Short links with random codes or custom aliases, optional expiry
-- Click stats per day, referrer and device (bots are ignored)
+- Split links that divide traffic between destinations for A/B tests
+- Click stats per day, referrer, device and variant, plus unique visitors
+  counted without storing IP addresses (bots are ignored)
 - API keys, rate limiting and safe retries with `Idempotency-Key`
 - Batch create, QR codes, cursor pagination
+- Admin panel for moderation, API keys and an audit log
 - Prometheus metrics, OpenTelemetry tracing, structured logs
+- Terraform for AWS, Kubernetes manifests and Argo CD applications
 
 ## Quick start
 
@@ -45,7 +49,7 @@ Stop it with `make down`.
 - [API](docs/api.md): every endpoint with examples
 - [Configuration](docs/configuration.md): all environment variables
 - [Architecture](docs/architecture.md): how it works and why
-- [Deployment](docs/deployment.md): Docker, Kubernetes and releases
+- [Deployment](docs/deployment.md): Docker, Kubernetes, AWS, Argo CD and releases
 - [Operations](docs/operations.md): metrics, alerts, tracing and troubleshooting
 - [Development](docs/development.md): tests, fuzzing, benchmarks and CI
 

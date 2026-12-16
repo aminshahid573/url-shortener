@@ -191,3 +191,36 @@ The client's key is missing, mistyped or revoked. Check with:
 ```sh
 keyctl list
 ```
+
+### Abusive links
+
+Disable the link in the admin panel (Links, then the link, then Moderation).
+It stops redirecting at once with `410 link_disabled`, and stays visible to
+its owner. The reason you give is kept in the audit log. Deleting removes the
+link and its stats for good.
+
+### Lost admin password
+
+Set a new one from the server; this also signs out the user's sessions:
+
+```sh
+kubectl -n url-shortener exec -i deploy/url-shortener -- /keyctl admin passwd -username shahid
+```
+
+## Click partitions
+
+Raw clicks are stored in one partition per month. Partitions are created
+three months ahead and old ones are dropped according to
+`CLICK_RETENTION_MONTHS`; see [architecture.md](architecture.md#stats). To
+see where clicks are:
+
+```sql
+SELECT tableoid::regclass AS partition, count(*) FROM clicks GROUP BY 1 ORDER BY 1;
+```
+
+`clicks_default` should stay empty. Rows only land there if maintenance has
+not run for months, and the next run moves them out. Maintenance logs
+`created click partition` and `dropped click partition past retention` when
+it changes something, and `maintain click partitions` when it fails, most
+often because a long transaction held a lock for more than 5 seconds. It
+retries every hour.

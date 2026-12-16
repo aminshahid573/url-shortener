@@ -88,7 +88,7 @@ upgrade to Go 1.26:
 ## Load tests
 
 The `loadtest` folder has [k6](https://k6.io) scripts. Run them against a
-running instance, not in CI.
+running instance. CI runs `load.js` briefly as part of the end-to-end test.
 
 ```sh
 make load     # redirects, creates and stats reads together
@@ -105,12 +105,37 @@ BASE_URL=https://staging.example.com API_KEY=usk_... REDIRECT_RPS=3000 make load
 goes over 25ms. Raise `RATE_LIMIT_REQUESTS` on the server first, or most
 creates will get `429`.
 
+## End-to-end test
+
+`test/e2e` deploys the dev overlay to a Kubernetes cluster with a locally
+built image, then drives the real API. To run it yourself with
+[kind](https://kind.sigs.k8s.io):
+
+```sh
+docker build -t url-shortener:e2e .
+kind create cluster --name e2e
+kind load docker-image url-shortener:e2e --name e2e
+kubectl apply -k test/e2e
+kubectl -n url-shortener-dev rollout status deployment/url-shortener --timeout=5m
+
+kubectl -n url-shortener-dev port-forward svc/url-shortener 8080:80 &
+test/e2e/smoke.sh http://localhost:8080
+test/e2e/load.sh url-shortener-dev
+```
+
+`smoke.sh` needs `curl` and `jq`, and also works against any running
+instance with authentication off.
+
 ## Adding a database migration
 
 Add a file to `internal/storage/postgres/migrations` named with the next
-number, like `0006_add_something.sql`. It runs on the next start. Keep
+number, like `0011_add_something.sql`. It runs on the next start. Keep
 migrations backward compatible, so the old version still works during a
 rolling update.
+
+The `clicks` table is partitioned. A column added to it reaches every
+partition, but also add it to `clickColumns` in `partitions.go`, which lists
+the columns moved out of the default partition.
 
 ## Changing the API
 
@@ -136,7 +161,9 @@ Every push to `main` and every pull request runs:
 | `vulncheck` | Known vulnerabilities in the code and dependencies |
 | `docker` | Builds the image, checks it starts, scans it with Trivy |
 | `openapi` | Lints the OpenAPI document |
-| `kubernetes` | Validates every Kustomize overlay against the Kubernetes schemas |
+| `kubernetes` | Validates every Kustomize overlay and the Argo CD manifests against their schemas |
+| `e2e` | Deploys to a kind cluster, runs the smoke test and a 30 second load test |
+| `terraform` | `terraform fmt` and `validate`, tflint with the AWS rules, Trivy misconfiguration scan |
 | `goreleaser` | Checks the release config |
 
 Dependabot opens pull requests every week for Go modules, GitHub Actions and

@@ -75,6 +75,37 @@ The URL must:
 Some aliases are reserved because they clash with routes: `api`, `healthz`,
 `readyz`, `metrics`, `static`, `admin`.
 
+## Split links
+
+A split link sends each visitor to one of several destinations, for A/B
+tests or a gradual rollout. Send `variants` instead of `url`:
+
+```sh
+curl -X POST localhost:8080/api/v1/links \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "alias": "pricing",
+    "variants": [
+      {"name": "control", "url": "https://example.com/pricing", "weight": 3},
+      {"name": "annual-first", "url": "https://example.com/pricing?v=annual", "weight": 1}
+    ]
+  }'
+```
+
+- 2 to 10 variants. Each URL follows the same rules as `url`.
+- `weight` is 1 to 1000, default 1. Traffic is split in proportion, so the
+  example sends 75% to `control`.
+- `name` is up to 32 characters from `a-z 0-9 _ -`. It defaults to `a`, `b`,
+  `c` and so on by position. Clicks are counted by name, so a variant keeps
+  its count when you change its URL or weight.
+
+The response has the variants, and `url` is set to the first one so clients
+that only read `url` still get a working destination.
+
+A visitor keeps getting the same variant for the rest of the UTC day, as
+long as unique visitors are counted (the default). Otherwise each redirect
+picks at random.
+
 ## Create many links
 
 Send up to 100 links in one request:
@@ -138,8 +169,8 @@ while links are being added or removed.
 curl localhost:8080/api/v1/links/go-docs
 ```
 
-Change the destination, the expiry, or both. Fields you leave out stay the
-same:
+Change the destination, the variants, the expiry, or several at once.
+Fields you leave out stay the same:
 
 ```sh
 curl -X PATCH localhost:8080/api/v1/links/go-docs \
@@ -154,6 +185,16 @@ curl -X PATCH localhost:8080/api/v1/links/go-docs \
   -H 'Content-Type: application/json' \
   -d '{"expires_at": null}'
 ```
+
+For split links:
+
+- `"variants": [...]` replaces the variants (or turns an ordinary link into
+  a split link)
+- `"variants": null` or `[]` turns it back into an ordinary link that keeps
+  its current `url`
+- `"url": "..."` sends all traffic to one place and drops the variants
+
+`url` and `variants` cannot be sent together.
 
 Delete a link and its stats:
 
@@ -177,8 +218,8 @@ curl 'localhost:8080/api/v1/links/go-docs/stats?days=7'
   "total_clicks": 42,
   "last_clicked_at": "2026-12-16T05:58:12Z",
   "daily": [
-    {"date": "2026-12-10", "clicks": 0},
-    {"date": "2026-12-11", "clicks": 12}
+    {"date": "2026-12-10", "clicks": 0, "visitors": 0},
+    {"date": "2026-12-11", "clicks": 12, "visitors": 9}
   ],
   "top_referrers": [
     {"referrer": "news.ycombinator.com", "clicks": 30},
@@ -195,6 +236,19 @@ curl 'localhost:8080/api/v1/links/go-docs/stats?days=7'
 - `top_referrers` shows the 10 most common referring sites. `(direct)` means
   no referrer.
 - `devices` is one of `desktop`, `mobile`, `tablet` or `other`.
+- `visitors` counts distinct visitors per day, to within about 1%. A visitor
+  is an address and browser; the same person counts again on another day.
+  It is left out when unique visitors are turned off with
+  `UNIQUE_VISITORS=false`. See [architecture.md](architecture.md#unique-visitors)
+  for how this works without storing IP addresses.
+- Split links also get `variants`, the clicks per variant:
+
+```json
+"variants": [
+  {"name": "control", "url": "https://example.com/pricing", "weight": 3, "clicks": 310},
+  {"name": "annual-first", "url": "https://example.com/pricing?v=annual", "weight": 1, "clicks": 98}
+]
+```
 
 Not counted as clicks:
 
@@ -230,6 +284,7 @@ Cache-Control: no-store
 
 - Unknown code: `404`
 - Expired link: `410 Gone`
+- Link disabled by an administrator: `410 Gone`
 
 The redirect is a `302` and is not cached by browsers. This way every visit is
 counted, and a deleted or changed link takes effect immediately.
@@ -299,6 +354,7 @@ All errors look like this:
 | 409 | `alias_taken` | The alias is already used |
 | 409 | `request_in_progress` | Same `Idempotency-Key` still running |
 | 410 | `expired` | The link has expired |
+| 410 | `link_disabled` | An administrator has disabled the link |
 | 413 | `bad_request` | Body too large (16 KB, or 512 KB for a batch) |
 | 415 | `bad_request` | `Content-Type` is not `application/json` |
 | 422 | `validation_failed` | The data is valid JSON but not allowed |
