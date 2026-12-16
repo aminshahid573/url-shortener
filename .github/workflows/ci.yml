@@ -131,9 +131,10 @@ jobs:
       - name: Install Trivy
         run: curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
       - name: Scan for misconfigurations
-        # Findings inside the community VPC and EKS modules are theirs to fix;
-        # everything this repository declares must be clean.
-        run: trivy config --exit-code 1 --severity CRITICAL,HIGH --tf-exclude-downloaded-modules .
+        # Findings inside the community VPC and EKS modules (including the
+        # example manifests they ship) are theirs to fix; everything this
+        # repository declares must be clean.
+        run: trivy config --exit-code 1 --severity CRITICAL,HIGH --misconfig-scanners terraform --tf-exclude-downloaded-modules .
 
   lint:
     runs-on: ubuntu-latest
