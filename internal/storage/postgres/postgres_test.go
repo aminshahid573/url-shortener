@@ -24,9 +24,19 @@ import (
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-// testPool connects to TEST_DATABASE_URL using a throwaway schema, so tests
-// can run in parallel and leave nothing behind.
+// testPool connects to TEST_DATABASE_URL using a throwaway, fully migrated
+// schema, so tests can run in parallel and leave nothing behind.
 func testPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool := emptySchema(t)
+	if err := Migrate(context.Background(), pool, discard); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	return pool
+}
+
+// emptySchema connects to a throwaway schema with no tables.
+func emptySchema(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -61,10 +71,6 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
 		admin.Close()
 	})
-
-	if err := Migrate(ctx, pool, discard); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
 	return pool
 }
 

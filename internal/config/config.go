@@ -65,6 +65,10 @@ type Database struct {
 	URL         string
 	MaxConns    int
 	AutoMigrate bool
+	// ClickRetentionMonths is how many whole months of raw clicks are kept
+	// before the current one. Zero keeps them all. Statistics are kept
+	// regardless.
+	ClickRetentionMonths int
 }
 
 type Redis struct {
@@ -121,6 +125,8 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			URL:         p.string("DATABASE_URL", ""),
 			MaxConns:    p.int("DATABASE_MAX_CONNS", 10),
 			AutoMigrate: p.bool("DATABASE_AUTO_MIGRATE", true),
+
+			ClickRetentionMonths: p.int("CLICK_RETENTION_MONTHS", 0),
 		},
 		AuthEnabled: p.bool("AUTH_ENABLED", env == "production"),
 		MetricsAddr: p.optional("METRICS_ADDR", ":9090"),
@@ -149,6 +155,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	p.check(cfg.Log.Format == "json" || cfg.Log.Format == "text", "LOG_FORMAT must be json or text")
 	p.check(cfg.RateLimit.Requests > 0, "RATE_LIMIT_REQUESTS must be positive")
 	p.check(cfg.Database.MaxConns > 0 && cfg.Database.MaxConns <= 1000, "DATABASE_MAX_CONNS must be between 1 and 1000")
+	p.check(cfg.Database.ClickRetentionMonths >= 0 && cfg.Database.ClickRetentionMonths <= 1200, "CLICK_RETENTION_MONTHS must be between 0 and 1200")
 	p.check(!cfg.IsProduction() || cfg.Database.URL != "", "DATABASE_URL is required in production")
 	p.check(!cfg.AuthEnabled || cfg.Database.URL != "", "AUTH_ENABLED requires DATABASE_URL, since keys are created with keyctl")
 	p.check(cfg.Tracing.SampleRatio >= 0 && cfg.Tracing.SampleRatio <= 1, "TRACING_SAMPLE_RATIO must be between 0 and 1")

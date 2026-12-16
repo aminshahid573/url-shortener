@@ -31,7 +31,11 @@ type migration struct {
 // Migrate applies pending migrations in order. Each migration runs in its own
 // transaction together with the bookkeeping row, so a failure leaves no partial state.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
-	migrations, err := loadMigrations(migrationFiles)
+	return migrateFS(ctx, pool, migrationFiles, logger)
+}
+
+func migrateFS(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, logger *slog.Logger) error {
+	migrations, err := loadMigrations(fsys)
 	if err != nil {
 		return err
 	}

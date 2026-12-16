@@ -86,6 +86,12 @@ func migrate() error {
 		return err
 	}
 	logger.Info("migrations up to date")
+
+	// Splitting existing clicks into monthly partitions can take a while on
+	// a large table, so it is done here rather than by the first server.
+	if err := postgres.NewPartitions(pool, cfg.Database.ClickRetentionMonths, logger).Maintain(ctx); err != nil {
+		return fmt.Errorf("maintain click partitions: %w", err)
+	}
 	return nil
 }
 
@@ -128,6 +134,15 @@ func run() error {
 	reg := metrics.NewRegistry()
 	if store.poolStats != nil {
 		registerPoolMetrics(reg, store.poolStats)
+	}
+
+	if store.partitions != nil {
+		// Deferred after store.close, so it runs first and the pool is
+		// still open while the last round finishes.
+		stopPartitions := runInBackground(ctx, func(ctx context.Context) {
+			store.partitions.Run(ctx, partitionInterval)
+		})
+		defer stopPartitions()
 	}
 
 	var rdb *redis.Client

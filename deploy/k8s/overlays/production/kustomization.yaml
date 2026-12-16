@@ -39,3 +39,8 @@ patches:
       - op: add
         path: /data/TRACING_SAMPLE_RATIO
         value: "0.05"
+      # Raw clicks are only needed to deduplicate redelivered events;
+      # statistics live in rollup tables and are kept regardless.
+      - op: add
+        path: /data/CLICK_RETENTION_MONTHS
+        value: "12"

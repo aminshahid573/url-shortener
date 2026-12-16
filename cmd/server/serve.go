@@ -57,3 +57,18 @@ func serve(ctx context.Context, logger *slog.Logger, timeout time.Duration, serv
 	wg.Wait()
 	return errors.Join(errs...)
 }
+
+// runInBackground runs fn in a goroutine. The returned function cancels
+// fn's context and waits for it to return.
+func runInBackground(ctx context.Context, fn func(ctx context.Context)) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn(ctx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}

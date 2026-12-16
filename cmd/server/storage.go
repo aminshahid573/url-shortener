@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -30,7 +31,14 @@ type storage struct {
 	// admin and insights back the admin panel, which needs PostgreSQL.
 	admin    admin.Store
 	insights adminweb.Insights
+	// partitions maintains the monthly partitions of the clicks table.
+	partitions *postgres.Partitions
 }
+
+// partitionInterval is how often click partitions are checked. Partitions
+// are created months ahead, so this only needs to be often enough to
+// apply retention promptly.
+const partitionInterval = time.Hour
 
 func openStorage(ctx context.Context, cfg config.Database, tracing bool, logger *slog.Logger) (*storage, error) {
 	if cfg.URL == "" {
@@ -61,14 +69,15 @@ func openStorage(ctx context.Context, cfg config.Database, tracing bool, logger 
 	}
 
 	return &storage{
-		links:     postgres.NewLinkStore(pool),
-		clicks:    postgres.NewClickStore(pool),
-		keys:      postgres.NewKeyStore(pool),
-		checks:    map[string]httpapi.Check{"postgres": pool.Ping},
-		close:     pool.Close,
-		poolStats: pool.Stat,
-		admin:     postgres.NewAdminStore(pool),
-		insights:  postgres.NewInsights(pool),
+		links:      postgres.NewLinkStore(pool),
+		clicks:     postgres.NewClickStore(pool),
+		keys:       postgres.NewKeyStore(pool),
+		checks:     map[string]httpapi.Check{"postgres": pool.Ping},
+		close:      pool.Close,
+		poolStats:  pool.Stat,
+		admin:      postgres.NewAdminStore(pool),
+		insights:   postgres.NewInsights(pool),
+		partitions: postgres.NewPartitions(pool, cfg.ClickRetentionMonths, logger),
 	}, nil
 }
 

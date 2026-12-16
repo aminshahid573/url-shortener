@@ -38,7 +38,7 @@ inserted AS (
 	SELECT i.code, i.clicked_at, i.referrer, i.device, i.event_id
 	FROM input i
 	WHERE EXISTS (SELECT 1 FROM links l WHERE l.code = i.code)
-	ON CONFLICT (event_id) DO NOTHING
+	ON CONFLICT (event_id, clicked_at) DO NOTHING
 	RETURNING code, clicked_at, referrer, device
 ),
 totals AS (
