@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -39,6 +40,12 @@ type ClickRecorder interface {
 	Record(c analytics.Click)
 }
 
+// VisitorHasher turns the client behind a request into an anonymous ID that
+// is used to count unique visitors.
+type VisitorHasher interface {
+	ID(ctx context.Context, code string, addr netip.Addr, userAgent string, at time.Time) (string, error)
+}
+
 // StatsReader returns click statistics for a link.
 type StatsReader interface {
 	Stats(ctx context.Context, code string, days int) (analytics.Stats, error)
@@ -48,6 +55,8 @@ type linkHandler struct {
 	links       LinkService
 	limits      *limitGate
 	clicks      ClickRecorder
+	visitors    VisitorHasher
+	ips         clientIP
 	statsReader StatsReader
 	baseURL     string
 	logger      *slog.Logger
@@ -136,13 +145,22 @@ func (h *linkHandler) redirect(w http.ResponseWriter, r *http.Request) {
 
 	if h.clicks != nil && r.Method == http.MethodGet {
 		device, bot := analytics.ClassifyUserAgent(r.UserAgent())
-		h.clicks.Record(analytics.Click{
+		click := analytics.Click{
 			Code:     link.Code,
 			At:       h.now().UTC(),
 			Referrer: referrerHost(r.Referer()),
 			Device:   device,
 			Bot:      bot,
-		})
+		}
+		if h.visitors != nil && !bot {
+			// Without an ID the click is still counted, just not as a
+			// unique visitor. The redirect must not wait on or fail
+			// because of that.
+			if id, err := h.visitors.ID(r.Context(), link.Code, h.ips.resolve(r), r.UserAgent(), click.At); err == nil {
+				click.Visitor = id
+			}
+		}
+		h.clicks.Record(click)
 	}
 
 	// Short links can be deleted or expire, so browsers must not cache the redirect.
@@ -166,6 +184,8 @@ const defaultStatsDays = 30
 type dailyClicks struct {
 	Date   string `json:"date"`
 	Clicks int64  `json:"clicks"`
+	// Visitors is left out when unique visitors are not being counted.
+	Visitors *int64 `json:"visitors,omitempty"`
 }
 
 type referrerClicks struct {
@@ -225,7 +245,11 @@ func (h *linkHandler) getStats(w http.ResponseWriter, r *http.Request) {
 		resp.LastClickedAt = &last
 	}
 	for _, d := range st.Daily {
-		resp.Daily = append(resp.Daily, dailyClicks{Date: d.Date.Format(time.DateOnly), Clicks: d.Clicks})
+		day := dailyClicks{Date: d.Date.Format(time.DateOnly), Clicks: d.Clicks}
+		if st.HasVisitors {
+			day.Visitors = &d.Visitors
+		}
+		resp.Daily = append(resp.Daily, day)
 	}
 	for _, ref := range st.TopReferrers {
 		name := ref.Referrer

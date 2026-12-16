@@ -18,6 +18,7 @@ import (
 	"github.com/aminshahid573/url-shortener/internal/ratelimit"
 	"github.com/aminshahid573/url-shortener/internal/shortener"
 	"github.com/aminshahid573/url-shortener/internal/storage/memory"
+	"github.com/aminshahid573/url-shortener/internal/visitors"
 )
 
 // fakeInsights serves the dashboard and search from the in-memory stores.
@@ -79,15 +80,26 @@ func newHarness(t *testing.T, opts ...func(*Options)) *harness {
 	}
 	keySvc := auth.NewService(memory.NewKeyStore())
 
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	clicks := analytics.WithVisitors(memory.NewClickStore(), visitors.NewMemoryCounter(), logger)
+	now := time.Now().UTC()
+	if err := clicks.SaveClicks(context.Background(), []analytics.Click{
+		{Code: "second", At: now, Visitor: "a"},
+		{Code: "second", At: now, Visitor: "a"},
+		{Code: "second", At: now, Visitor: "b"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	o := Options{
 		Admin:    adminSvc,
 		Links:    linkSvc,
-		Stats:    analytics.NewReader(memory.NewClickStore()),
+		Stats:    analytics.NewReader(clicks),
 		Keys:     keySvc,
 		Insights: fakeInsights{links: linkSvc, codes: &codes},
 		Checks:   map[string]Check{"postgres": func(context.Context) error { return nil }},
 		BaseURL:  "https://sho.rt",
-		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:   logger,
 	}
 	for _, fn := range opts {
 		fn(&o)
@@ -313,6 +325,7 @@ func TestPagesRender(t *testing.T) {
 		"/links":        "golang.org",
 		"/links?q=gola": "second",
 		"/links/second": "Moderation",
+		"/links/first":  "Total clicks",
 		"/keys":         "New key",
 		"/audit":        "login",
 		"/nope":         "Not found",
@@ -325,6 +338,11 @@ func TestPagesRender(t *testing.T) {
 	}
 	if rec := hs.do(http.MethodGet, "/static/admin.css", nil); rec.Code != http.StatusOK {
 		t.Fatalf("stylesheet: %d", rec.Code)
+	}
+
+	body := hs.do(http.MethodGet, "/links/second", nil).Body.String()
+	if !strings.Contains(body, "Visitors today</span><strong>2</strong>") || !strings.Contains(body, "3 clicks") {
+		t.Errorf("link page does not show today's visitors:\n%s", body)
 	}
 }
 

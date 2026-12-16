@@ -158,7 +158,13 @@ func run() error {
 		shortener.WithBlockedHosts(cfg.BaseHost()),
 	)
 
-	recorder, stopClicks, err := startClickPipeline(cfg, store.clicks, rdb, reg, logger)
+	// Clicks written straight to the database while Redis is down skip
+	// visitor counting, which needs Redis anyway.
+	directClicks := store.clicks
+	visitorHasher, clickStore := setupVisitors(cfg.Analytics.UniqueVisitors, store.clicks, rdb, logger)
+	store.clicks = clickStore
+
+	recorder, stopClicks, err := startClickPipeline(cfg, store.clicks, directClicks, rdb, reg, logger)
 	if err != nil {
 		return err
 	}
@@ -170,6 +176,7 @@ func run() error {
 		Links:          links,
 		Clicks:         recorder,
 		Stats:          analytics.NewReader(store.clicks),
+		Visitors:       visitorHasher,
 		Checks:         store.checks,
 		BaseURL:        cfg.BaseURL,
 		Logger:         logger,

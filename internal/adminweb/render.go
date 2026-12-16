@@ -23,6 +23,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 		"truncate": truncate,
 		"chart":    barChart,
 		"percent":  percent,
+		"last":     lastDay,
 		"now":      time.Now,
 	}
 	out := make(map[string]*template.Template, len(pageNames))
@@ -128,4 +129,12 @@ func barChart(days []analytics.DailyCount) template.HTML {
 		first.Format("2 Jan"), mid.Format("2 Jan"), last.Format("2 Jan"))
 	// Every value written above is a number or escaped text.
 	return template.HTML(b.String())
+}
+
+// lastDay returns the most recent entry of a daily series.
+func lastDay(days []analytics.DailyCount) analytics.DailyCount {
+	if len(days) == 0 {
+		return analytics.DailyCount{}
+	}
+	return days[len(days)-1]
 }

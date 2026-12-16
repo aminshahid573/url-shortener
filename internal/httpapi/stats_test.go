@@ -2,9 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aminshahid573/url-shortener/internal/analytics"
 	"github.com/aminshahid573/url-shortener/internal/storage/memory"
@@ -121,4 +125,100 @@ func TestStatsRouteDisabledWithoutReader(t *testing.T) {
 	if rec := do(t, h, http.MethodGet, "/api/v1/links/plain/stats", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want 404", rec.Code)
 	}
+}
+
+type fakeVisitors struct {
+	err   error
+	calls []netip.Addr
+}
+
+func (f *fakeVisitors) ID(_ context.Context, code string, addr netip.Addr, userAgent string, _ time.Time) (string, error) {
+	f.calls = append(f.calls, addr)
+	if f.err != nil {
+		return "", f.err
+	}
+	return code + "|" + addr.String() + "|" + userAgent, nil
+}
+
+type capturingRecorder struct{ clicks []analytics.Click }
+
+func (c *capturingRecorder) Record(cl analytics.Click) { c.clicks = append(c.clicks, cl) }
+
+func TestRedirectAddsVisitorIDs(t *testing.T) {
+	visitors := &fakeVisitors{}
+	clicks := &capturingRecorder{}
+	h := newTestRouter(t, func(o *Options) {
+		o.Clicks = clicks
+		o.Visitors = visitors
+		o.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	})
+	do(t, h, http.MethodPost, "/api/v1/links", `{"url":"https://example.com","alias":"seen"}`)
+
+	redirect := func(ua string) {
+		req := httptest.NewRequest(http.MethodGet, "/seen", nil)
+		req.RemoteAddr = "10.0.0.5:4321"
+		req.Header.Set("X-Forwarded-For", "198.51.100.9")
+		req.Header.Set("User-Agent", ua)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusFound {
+			t.Fatalf("status = %d", rec.Code)
+		}
+	}
+
+	redirect("Firefox")
+	redirect("Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)")
+	if len(clicks.clicks) != 2 {
+		t.Fatalf("recorded %d clicks", len(clicks.clicks))
+	}
+	if got := clicks.clicks[0].Visitor; got != "seen|198.51.100.9|Firefox" {
+		t.Errorf("Visitor = %q, want the ID for the forwarded client address", got)
+	}
+	if clicks.clicks[1].Visitor != "" || len(visitors.calls) != 1 {
+		t.Error("bots must not get a visitor ID")
+	}
+
+	// A hasher failure must not cost the redirect or the click.
+	visitors.err = errors.New("redis down")
+	redirect("Firefox")
+	if len(clicks.clicks) != 3 || clicks.clicks[2].Visitor != "" {
+		t.Errorf("clicks = %+v", clicks.clicks)
+	}
+}
+
+func TestStatsIncludeVisitorsOnlyWhenCounted(t *testing.T) {
+	for _, counted := range []bool{true, false} {
+		reader := statsFunc(func(_ context.Context, _ string, days int) (analytics.Stats, error) {
+			today := time.Now().UTC().Truncate(24 * time.Hour)
+			return analytics.Stats{
+				Total:       5,
+				Daily:       analytics.FillDays([]analytics.DailyCount{{Date: today, Clicks: 5, Visitors: 3}}, today.AddDate(0, 0, -(days-1)), days),
+				HasVisitors: counted,
+			}, nil
+		})
+		h := newTestRouter(t, func(o *Options) { o.Stats = reader })
+		do(t, h, http.MethodPost, "/api/v1/links", `{"url":"https://example.com","alias":"uniq"}`)
+
+		rec := do(t, h, http.MethodGet, "/api/v1/links/uniq/stats?days=2", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d", rec.Code)
+		}
+		body := rec.Body.String()
+		st := decode[statsResponse](t, rec)
+		if !counted {
+			if strings.Contains(body, "visitors") {
+				t.Errorf("visitors present although not counted: %s", body)
+			}
+			continue
+		}
+		if st.Daily[0].Visitors == nil || *st.Daily[0].Visitors != 0 || st.Daily[1].Visitors == nil || *st.Daily[1].Visitors != 3 {
+			t.Errorf("daily = %s", body)
+		}
+	}
+}
+
+type statsFunc func(ctx context.Context, code string, days int) (analytics.Stats, error)
+
+func (f statsFunc) Stats(ctx context.Context, code string, days int) (analytics.Stats, error) {
+	return f(ctx, code, days)
 }

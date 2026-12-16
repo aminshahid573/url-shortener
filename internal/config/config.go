@@ -78,6 +78,8 @@ type Analytics struct {
 	BufferSize    int
 	BatchSize     int
 	FlushInterval time.Duration
+	// UniqueVisitors counts distinct visitors per link and day.
+	UniqueVisitors bool
 }
 
 type Log struct {
@@ -137,9 +139,10 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			NegativeTTL: p.duration("CACHE_NEGATIVE_TTL", 30*time.Second),
 		},
 		Analytics: Analytics{
-			BufferSize:    p.int("ANALYTICS_BUFFER_SIZE", 10_000),
-			BatchSize:     p.int("ANALYTICS_BATCH_SIZE", 500),
-			FlushInterval: p.duration("ANALYTICS_FLUSH_INTERVAL", 2*time.Second),
+			BufferSize:     p.int("ANALYTICS_BUFFER_SIZE", 10_000),
+			BatchSize:      p.int("ANALYTICS_BATCH_SIZE", 500),
+			FlushInterval:  p.duration("ANALYTICS_FLUSH_INTERVAL", 2*time.Second),
+			UniqueVisitors: p.bool("UNIQUE_VISITORS", true),
 		},
 	}
 

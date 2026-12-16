@@ -21,11 +21,17 @@ type Click struct {
 	// Bot marks crawlers and link preview fetchers. They are counted
 	// separately and never stored.
 	Bot bool
+	// Visitor is an anonymous ID that is only used to count unique
+	// visitors. It is never stored with the click. Empty when unknown.
+	Visitor string
 }
 
 type DailyCount struct {
 	Date   time.Time
 	Clicks int64
+	// Visitors is the number of distinct visitors that day. It is only
+	// meaningful when Stats.HasVisitors is set.
+	Visitors int64
 }
 
 type ReferrerCount struct {
@@ -44,6 +50,9 @@ type Stats struct {
 	Daily        []DailyCount
 	TopReferrers []ReferrerCount
 	Devices      []DeviceCount
+	// HasVisitors reports whether Daily includes unique visitor counts.
+	// It is false when visitor counting is off or was unavailable.
+	HasVisitors bool
 }
 
 // Store persists clicks and aggregates them.
@@ -92,15 +101,20 @@ func truncateDay(t time.Time) time.Time {
 
 // FillDays turns sparse daily counts into one entry per day, starting at since.
 func FillDays(sparse []DailyCount, since time.Time, days int) []DailyCount {
-	byDay := make(map[time.Time]int64, len(sparse))
+	byDay := make(map[time.Time]DailyCount, len(sparse))
 	for _, c := range sparse {
-		byDay[truncateDay(c.Date)] += c.Clicks
+		day := truncateDay(c.Date)
+		sum := byDay[day]
+		sum.Clicks += c.Clicks
+		sum.Visitors += c.Visitors
+		byDay[day] = sum
 	}
 
 	out := make([]DailyCount, days)
 	for i := range days {
 		day := since.AddDate(0, 0, i)
-		out[i] = DailyCount{Date: day, Clicks: byDay[day]}
+		c := byDay[day]
+		out[i] = DailyCount{Date: day, Clicks: c.Clicks, Visitors: c.Visitors}
 	}
 	return out
 }

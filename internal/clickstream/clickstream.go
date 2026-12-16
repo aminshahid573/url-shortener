@@ -32,6 +32,7 @@ func encode(c analytics.Click) map[string]any {
 		"t": strconv.FormatInt(c.At.UnixMicro(), 10),
 		"r": c.Referrer,
 		"d": c.Device,
+		"v": c.Visitor,
 	}
 }
 
@@ -56,6 +57,7 @@ func decode(id string, values map[string]any) (analytics.Click, error) {
 		At:       time.UnixMicro(micros).UTC(),
 		Referrer: str("r"),
 		Device:   str("d"),
+		Visitor:  str("v"),
 	}, nil
 }
 

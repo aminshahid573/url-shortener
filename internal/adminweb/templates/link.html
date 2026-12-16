@@ -21,6 +21,9 @@
 <div class="stats">
   <div class="card stat"><span class="label">Total clicks</span><strong>{{number .Stats.Total}}</strong></div>
   <div class="card stat"><span class="label">Last click</span><strong class="small">{{if .Stats.LastClickAt.IsZero}}never{{else}}{{ago .Stats.LastClickAt}}{{end}}</strong></div>
+  {{if .Stats.HasVisitors}}{{with last .Stats.Daily}}
+  <div class="card stat"><span class="label">Visitors today</span><strong>{{number .Visitors}}</strong><span class="muted">{{number .Clicks}} clicks</span></div>
+  {{end}}{{end}}
 </div>
 
 <section class="card">

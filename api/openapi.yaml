@@ -603,6 +603,15 @@ components:
               clicks:
                 type: integer
                 format: int64
+              visitors:
+                type: integer
+                format: int64
+                description: |
+                  Distinct visitors that day, estimated to within about 1%.
+                  A visitor is a client address and user agent; IPv6
+                  addresses count by /64 network. The same person counts
+                  again on another day. Absent when unique visitors are
+                  not being counted.
         top_referrers:
           type: array
           maxItems: 10

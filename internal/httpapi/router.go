@@ -18,11 +18,14 @@ type Options struct {
 	Links LinkService
 	// Clicks and Stats are optional. Without them clicks are not tracked
 	// and the stats endpoint is not registered.
-	Clicks  ClickRecorder
-	Stats   StatsReader
-	BaseURL string
-	Logger  *slog.Logger
-	Checks  map[string]Check
+	Clicks ClickRecorder
+	Stats  StatsReader
+	// Visitors, if set, gives each click an anonymous visitor ID so that
+	// unique visitors can be counted.
+	Visitors VisitorHasher
+	BaseURL  string
+	Logger   *slog.Logger
+	Checks   map[string]Check
 	// HSTS enables the Strict-Transport-Security header. Only turn it on behind TLS.
 	HSTS bool
 	// Auth protects the /api/v1 routes with API keys. Nil leaves them open.
@@ -50,6 +53,8 @@ func NewRouter(opts Options) http.Handler {
 	links := &linkHandler{
 		links:       opts.Links,
 		clicks:      opts.Clicks,
+		visitors:    opts.Visitors,
+		ips:         clientIP{trusted: opts.TrustedProxies},
 		statsReader: opts.Stats,
 		baseURL:     opts.BaseURL,
 		logger:      logger,

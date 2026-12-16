@@ -28,9 +28,11 @@ type clickSink interface {
 // through a stream that every replica consumes from, which survives crashes
 // and database outages. Without it they are buffered in process.
 //
+// direct is where the producer writes clicks when the stream is unavailable.
+//
 // The returned stop function flushes buffered clicks and then stops the
 // consumer; call it after the HTTP server has shut down.
-func startClickPipeline(cfg config.Config, store analytics.Store, rdb *redis.Client, reg prometheus.Registerer, logger *slog.Logger) (clickSink, func(), error) {
+func startClickPipeline(cfg config.Config, store, direct analytics.Store, rdb *redis.Client, reg prometheus.Registerer, logger *slog.Logger) (clickSink, func(), error) {
 	var (
 		sink     clickSink
 		stopRest = func() {}
@@ -43,7 +45,7 @@ func startClickPipeline(cfg config.Config, store analytics.Store, rdb *redis.Cli
 			FlushInterval: cfg.Analytics.FlushInterval,
 		}, logger)
 	} else {
-		producer := clickstream.NewProducer(rdb, store, clickstream.ProducerConfig{
+		producer := clickstream.NewProducer(rdb, direct, clickstream.ProducerConfig{
 			BufferSize: cfg.Analytics.BufferSize,
 		}, logger)
 		sink = producer
