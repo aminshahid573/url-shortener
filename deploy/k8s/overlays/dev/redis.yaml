@@ -17,7 +17,7 @@ spec:
       containers:
         - name: redis
           image: redis:8-alpine
-          args: ["--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+          args: ["--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
           ports:
             - name: redis
               containerPort: 6379
