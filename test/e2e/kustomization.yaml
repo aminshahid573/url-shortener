@@ -1,0 +1,22 @@
+# The dev overlay with the image built by CI, for the end-to-end test on
+# kind. Rate limiting is off so the load test measures the service rather
+# than 429s.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../deploy/k8s/overlays/dev
+
+images:
+  - name: ghcr.io/aminshahid573/url-shortener
+    newName: url-shortener
+    newTag: e2e
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: url-shortener
+    patch: |-
+      - op: add
+        path: /data/RATE_LIMIT_ENABLED
+        value: "false"

@@ -84,6 +84,49 @@ jobs:
       - name: Lint OpenAPI document
         run: npx --yes @redocly/cli@1 lint api/openapi.yaml
 
+  e2e:
+    runs-on: ubuntu-latest
+    needs: test
+    env:
+      NAMESPACE: url-shortener-dev
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: url-shortener:e2e
+          cache-from: type=gha
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: e2e
+      - name: Load the image into kind
+        run: kind load docker-image url-shortener:e2e --name e2e
+      - name: Deploy the dev overlay
+        run: |
+          kubectl apply -k test/e2e
+          kubectl -n "$NAMESPACE" rollout status deployment/postgres --timeout=3m
+          kubectl -n "$NAMESPACE" rollout status deployment/redis --timeout=3m
+          kubectl -n "$NAMESPACE" rollout status deployment/url-shortener --timeout=5m
+      - name: Smoke test
+        run: |
+          kubectl -n "$NAMESPACE" port-forward service/url-shortener 8080:80 > /tmp/port-forward.log 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -sf http://localhost:8080/healthz > /dev/null && break
+            sleep 1
+          done
+          test/e2e/smoke.sh http://localhost:8080
+      - name: Load test
+        run: test/e2e/load.sh "$NAMESPACE"
+      - name: Show cluster state
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide
+          kubectl -n "$NAMESPACE" describe pods
+          kubectl -n "$NAMESPACE" logs deployment/url-shortener --all-containers --tail=200
+
   kubernetes:
     runs-on: ubuntu-latest
     env:

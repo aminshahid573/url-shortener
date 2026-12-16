@@ -1,0 +1,50 @@
+# Runs loadtest/load.js inside the cluster, so the numbers are not limited
+# by a port-forward. The script comes from the k6-script ConfigMap.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12345
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: k6
+          image: grafana/k6:1.8.3
+          args: ["run", "--quiet", "/scripts/load.js"]
+          env:
+            - name: BASE_URL
+              value: http://url-shortener
+            - name: DURATION
+              value: 30s
+            - name: LINKS
+              value: "200"
+            - name: REDIRECT_RPS
+              value: "200"
+            - name: CREATE_RPS
+              value: "10"
+            - name: STATS_RPS
+              value: "5"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: k6-script
+        - name: tmp
+          emptyDir: {}
