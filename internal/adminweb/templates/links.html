@@ -1,0 +1,32 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Links</h1>
+<form class="search" method="get" action="/links">
+  <input name="q" value="{{.Query}}" placeholder="Search by code or destination URL" aria-label="Search links">
+  <button>Search</button>
+  {{if .Query}}<a href="/links">Clear</a>{{end}}
+</form>
+
+<section class="card flush">
+  {{if .Links}}
+  <table>
+    <thead><tr><th>Code</th><th>Destination</th><th>Owner key</th><th>Created</th><th>Status</th></tr></thead>
+    <tbody>
+    {{range .Links}}
+      <tr>
+        <td><a href="/links/{{.Code}}">{{.Code}}</a></td>
+        <td class="url" title="{{.URL}}">{{truncate .URL 60}}</td>
+        <td>{{if .OwnerID}}<code>{{.OwnerID}}</code>{{else}}<span class="muted">none</span>{{end}}</td>
+        <td title="{{datetime .CreatedAt}}">{{ago .CreatedAt}}</td>
+        <td>{{if .Disabled}}<span class="badge bad">disabled</span>{{else if and (not .ExpiresAt.IsZero) (.Expired now)}}<span class="badge">expired</span>{{else}}<span class="badge ok">active</span>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="empty muted">{{if .Query}}No links match “{{.Query}}”.{{else}}No links yet.{{end}}</p>
+  {{end}}
+</section>
+{{if .Next}}<p class="pager"><a class="button" href="/links?q={{.Query}}&amp;after={{.Next}}">Older links →</a></p>{{end}}
+{{end}}
+{{end}}

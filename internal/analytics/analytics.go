@@ -81,7 +81,7 @@ func (r *Reader) Stats(ctx context.Context, code string, days int) (Stats, error
 	if err != nil {
 		return Stats{}, err
 	}
-	s.Daily = fillDays(s.Daily, since, days)
+	s.Daily = FillDays(s.Daily, since, days)
 	return s, nil
 }
 
@@ -90,7 +90,8 @@ func truncateDay(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
-func fillDays(sparse []DailyCount, since time.Time, days int) []DailyCount {
+// FillDays turns sparse daily counts into one entry per day, starting at since.
+func FillDays(sparse []DailyCount, since time.Time, days int) []DailyCount {
 	byDay := make(map[time.Time]int64, len(sparse))
 	for _, c := range sparse {
 		byDay[truncateDay(c.Date)] += c.Clicks

@@ -4,6 +4,8 @@ services:
       context: .
     ports:
       - "8080:8080"
+      # Admin panel, bound to localhost only.
+      - "127.0.0.1:8081:8081"
       - "9090:9090"
     environment:
       APP_ENV: development
@@ -11,6 +13,7 @@ services:
       DATABASE_URL: postgres://shortener:shortener@postgres:5432/shortener?sslmode=disable
       REDIS_URL: redis://redis:6379/0
       AUTH_ENABLED: ${AUTH_ENABLED:-false}
+      ADMIN_SECURE_COOKIE: "false"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       TRACING_ENABLED: ${TRACING_ENABLED:-false}
       TRACING_SAMPLE_RATIO: ${TRACING_SAMPLE_RATIO:-1}

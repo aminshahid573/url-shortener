@@ -211,6 +211,15 @@ func run() error {
 	}
 
 	servers := []namedServer{{name: "api", srv: srv}}
+
+	adminSrv, stopAdmin, err := newAdminServer(ctx, cfg, store, links, rdb, logger)
+	if err != nil {
+		return fmt.Errorf("admin panel: %w", err)
+	}
+	defer stopAdmin()
+	if adminSrv != nil {
+		servers = append(servers, namedServer{name: "admin", srv: adminSrv})
+	}
 	if cfg.MetricsAddr != "" {
 		servers = append(servers, namedServer{name: "metrics", srv: &http.Server{
 			Addr:              cfg.MetricsAddr,

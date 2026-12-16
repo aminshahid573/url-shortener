@@ -1,0 +1,82 @@
+{{define "content"}}
+{{$csrf := .CSRF}}
+{{with .Data}}
+<p class="crumbs"><a href="/links">Links</a> / {{.Link.Code}}</p>
+<div class="title-row">
+  <h1>{{.Link.Code}}</h1>
+  {{if .Link.Disabled}}<span class="badge bad">disabled</span>{{else if .Expired}}<span class="badge">expired</span>{{else}}<span class="badge ok">active</span>{{end}}
+</div>
+
+<section class="card">
+  <dl class="details">
+    <dt>Short URL</dt><dd><a href="{{.ShortURL}}" rel="noreferrer">{{.ShortURL}}</a></dd>
+    <dt>Destination</dt><dd class="break"><a href="{{.Link.URL}}" rel="noreferrer noopener">{{.Link.URL}}</a></dd>
+    <dt>Owner key</dt><dd>{{if .Link.OwnerID}}<code>{{.Link.OwnerID}}</code>{{else}}<span class="muted">none</span>{{end}}</dd>
+    <dt>Created</dt><dd>{{datetime .Link.CreatedAt}}</dd>
+    <dt>Expires</dt><dd>{{if .Link.ExpiresAt.IsZero}}<span class="muted">never</span>{{else}}{{datetime .Link.ExpiresAt}}{{end}}</dd>
+    {{if .Link.Disabled}}<dt>Disabled</dt><dd>{{datetime .Link.DisabledAt}}</dd>{{end}}
+  </dl>
+</section>
+
+<div class="stats">
+  <div class="card stat"><span class="label">Total clicks</span><strong>{{number .Stats.Total}}</strong></div>
+  <div class="card stat"><span class="label">Last click</span><strong class="small">{{if .Stats.LastClickAt.IsZero}}never{{else}}{{ago .Stats.LastClickAt}}{{end}}</strong></div>
+</div>
+
+<section class="card">
+  <h2>Clicks, last {{.Days}} days</h2>
+  {{chart .Stats.Daily}}
+</section>
+
+<div class="columns">
+  <section class="card">
+    <h2>Top referrers</h2>
+    {{if .Stats.TopReferrers}}
+    <table>
+      <tbody>
+      {{range .Stats.TopReferrers}}<tr><td>{{if .Referrer}}{{.Referrer}}{{else}}<span class="muted">direct</span>{{end}}</td><td class="num">{{number .Clicks}}</td></tr>{{end}}
+      </tbody>
+    </table>
+    {{else}}<p class="muted">No clicks yet.</p>{{end}}
+  </section>
+  <section class="card">
+    <h2>Devices</h2>
+    {{if .Stats.Devices}}
+    <table>
+      <tbody>
+      {{range .Stats.Devices}}<tr><td>{{.Device}}</td><td class="num">{{number .Clicks}}</td><td class="num muted">{{percent .Clicks $.Data.Stats.Total}}%</td></tr>{{end}}
+      </tbody>
+    </table>
+    {{else}}<p class="muted">No clicks yet.</p>{{end}}
+  </section>
+</div>
+
+<section class="card danger">
+  <h2>Moderation</h2>
+  {{if .Link.Disabled}}
+  <p>This link is disabled and answers <code>410 Gone</code>.</p>
+  <form method="post" action="/links/{{.Link.Code}}/enable">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <button>Enable link</button>
+  </form>
+  {{else}}
+  <p>Disabling stops the link from redirecting right away. Its owner still sees it, and it can be enabled again.</p>
+  <form class="inline" method="post" action="/links/{{.Link.Code}}/disable">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input name="reason" placeholder="Reason (kept in the audit log)" maxlength="200">
+    <button class="warn">Disable link</button>
+  </form>
+  {{end}}
+
+  <details>
+    <summary>Delete link</summary>
+    <p>Deleting removes the link and all of its statistics. This cannot be undone. Type <code>{{.Link.Code}}</code> to confirm.</p>
+    <form class="inline" method="post" action="/links/{{.Link.Code}}/delete">
+      <input type="hidden" name="csrf" value="{{$csrf}}">
+      <input name="confirm" placeholder="{{.Link.Code}}" autocomplete="off" required>
+      <button class="danger">Delete permanently</button>
+    </form>
+  </details>
+</section>
+{{end}}
+{{end}}

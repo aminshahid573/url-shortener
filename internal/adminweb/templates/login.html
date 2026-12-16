@@ -1,0 +1,16 @@
+{{define "content"}}
+<div class="card login">
+  <h1>Sign in</h1>
+  <p class="muted">url-shortener admin</p>
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{.Data.Next}}">
+    <label>Username
+      <input name="username" value="{{.Data.Username}}" autocomplete="username" autocapitalize="none" required autofocus>
+    </label>
+    <label>Password
+      <input name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <button class="primary">Sign in</button>
+  </form>
+</div>
+{{end}}

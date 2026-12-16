@@ -7,6 +7,9 @@ data:
   BASE_URL: https://sho.rt
   HTTP_ADDR: ":8080"
   METRICS_ADDR: ":9090"
+  # The admin panel listens on its own port, which has no Service exposed to
+  # the ingress. Reach it with: kubectl port-forward deploy/url-shortener 8081
+  ADMIN_ADDR: ":8081"
   LOG_LEVEL: info
   LOG_FORMAT: json
   AUTH_ENABLED: "true"

@@ -523,3 +523,67 @@ func TestAdminStore(t *testing.T) {
 		t.Fatal("audit log lost entries when the user was deleted")
 	}
 }
+
+func TestInsights(t *testing.T) {
+	pool := testPool(t)
+	links := NewLinkStore(pool)
+	clicks := NewClickStore(pool)
+	insights := NewInsights(pool)
+	ctx := context.Background()
+
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	for i, l := range []struct{ code, url string }{
+		{"alpha", "https://example.com/a"},
+		{"beta", "https://golang.org/doc"},
+		{"pct_1", "https://example.com/100%"},
+	} {
+		if err := links.Create(ctx, shortener.Link{Code: l.code, URL: l.url, CreatedAt: now.Add(time.Duration(i) * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := links.SetDisabled(ctx, "beta", now); err != nil {
+		t.Fatal(err)
+	}
+	batch := []analytics.Click{
+		{Code: "alpha", At: now}, {Code: "alpha", At: now}, {Code: "beta", At: now.AddDate(0, 0, -1)},
+		{Code: "alpha", At: now.AddDate(0, 0, -30)},
+	}
+	if err := clicks.SaveClicks(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+
+	o, err := insights.Overview(ctx, now, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Links != 3 || o.DisabledLinks != 1 || o.ClicksToday != 2 || o.ClicksInRange != 3 || len(o.Daily) != 7 {
+		t.Fatalf("Overview = %+v", o)
+	}
+	if len(o.TopLinks) != 2 || o.TopLinks[0].Code != "alpha" || o.TopLinks[0].Clicks != 2 {
+		t.Fatalf("TopLinks = %+v", o.TopLinks)
+	}
+
+	search := func(q string) []string {
+		res, err := insights.SearchLinks(ctx, q, shortener.Position{}, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var codes []string
+		for _, l := range res {
+			codes = append(codes, l.Code)
+		}
+		return codes
+	}
+	for q, want := range map[string]string{
+		"":         "[pct_1 beta alpha]",
+		"al":       "[alpha]",
+		"golang":   "[beta]",
+		"%":        "[pct_1]",
+		"pct_":     "[pct_1]",
+		"nothing!": "[]",
+	} {
+		if got := fmt.Sprint(search(q)); got != want {
+			t.Errorf("search %q = %s, want %s", q, got, want)
+		}
+	}
+}

@@ -1,0 +1,34 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{.Title}} · url-shortener admin</title>
+<link rel="stylesheet" href="/static/admin.css">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+{{if .User}}
+<header class="top">
+  <a class="brand" href="/">url-shortener</a>
+  <nav>
+    <a href="/"{{if eq .Nav "dashboard"}} aria-current="page"{{end}}>Dashboard</a>
+    <a href="/links"{{if eq .Nav "links"}} aria-current="page"{{end}}>Links</a>
+    <a href="/keys"{{if eq .Nav "keys"}} aria-current="page"{{end}}>API keys</a>
+    <a href="/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit log</a>
+  </nav>
+  <form class="logout" method="post" action="/logout">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <span class="muted">{{.User}}</span>
+    <button class="link">Sign out</button>
+  </form>
+</header>
+{{end}}
+<main{{if not .User}} class="narrow"{{end}}>
+  {{if .Flash}}<p class="flash">{{.Flash}}</p>{{end}}
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  {{template "content" .}}
+</main>
+</body>
+</html>{{end}}

@@ -1,0 +1,28 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Audit log</h1>
+<p class="muted">Every sign-in and every change made in this panel.</p>
+<section class="card flush">
+  {{if .Entries}}
+  <table>
+    <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th><th>IP</th></tr></thead>
+    <tbody>
+    {{range .Entries}}
+      <tr>
+        <td title="{{datetime .At}}">{{ago .At}}</td>
+        <td>{{.Actor}}</td>
+        <td><code>{{.Action}}</code></td>
+        <td>{{.Target}}</td>
+        <td>{{.Detail}}</td>
+        <td class="muted">{{.IP}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="empty muted">Nothing recorded yet.</p>
+  {{end}}
+</section>
+{{if .Older}}<p class="pager"><a class="button" href="/audit?before={{.Older}}">Older entries →</a></p>{{end}}
+{{end}}
+{{end}}

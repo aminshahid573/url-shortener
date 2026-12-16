@@ -1,0 +1,51 @@
+{{define "content"}}
+{{$csrf := .CSRF}}
+{{with .Data}}
+<h1>API keys</h1>
+
+{{if .NewToken}}
+<section class="card success">
+  <h2>Key created: {{.NewKey.Name}}</h2>
+  <p>Copy it now. It is not stored and cannot be shown again.</p>
+  <pre class="token">{{.NewToken}}</pre>
+</section>
+{{end}}
+
+<section class="card">
+  <h2>New key</h2>
+  <form class="inline" method="post" action="/keys">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input name="name" placeholder="What is it for? e.g. marketing site" maxlength="100" required>
+    <button class="primary">Create key</button>
+  </form>
+</section>
+
+<section class="card flush">
+  {{if .Keys}}
+  <table>
+    <thead><tr><th>ID</th><th>Name</th><th>Created</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {{range .Keys}}
+      <tr>
+        <td><code>{{.ID}}</code></td>
+        <td>{{.Name}}</td>
+        <td title="{{datetime .CreatedAt}}">{{date .CreatedAt}}</td>
+        <td>{{if .Revoked}}<span class="badge bad">revoked {{date .RevokedAt}}</span>{{else}}<span class="badge ok">active</span>{{end}}</td>
+        <td class="num">
+          {{if not .Revoked}}
+          <form method="post" action="/keys/{{.ID}}/revoke">
+            <input type="hidden" name="csrf" value="{{$csrf}}">
+            <button class="link danger">Revoke</button>
+          </form>
+          {{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="empty muted">No API keys yet.</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}

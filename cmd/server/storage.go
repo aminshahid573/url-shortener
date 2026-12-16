@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/aminshahid573/url-shortener/internal/admin"
+	"github.com/aminshahid573/url-shortener/internal/adminweb"
 	"github.com/aminshahid573/url-shortener/internal/analytics"
 	"github.com/aminshahid573/url-shortener/internal/auth"
 	"github.com/aminshahid573/url-shortener/internal/config"
@@ -25,6 +27,9 @@ type storage struct {
 	close  func()
 	// poolStats is set when a database pool is in use.
 	poolStats func() *pgxpool.Stat
+	// admin and insights back the admin panel, which needs PostgreSQL.
+	admin    admin.Store
+	insights adminweb.Insights
 }
 
 func openStorage(ctx context.Context, cfg config.Database, tracing bool, logger *slog.Logger) (*storage, error) {
@@ -62,6 +67,8 @@ func openStorage(ctx context.Context, cfg config.Database, tracing bool, logger 
 		checks:    map[string]httpapi.Check{"postgres": pool.Ping},
 		close:     pool.Close,
 		poolStats: pool.Stat,
+		admin:     postgres.NewAdminStore(pool),
+		insights:  postgres.NewInsights(pool),
 	}, nil
 }
 

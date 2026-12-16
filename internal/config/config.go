@@ -28,6 +28,14 @@ type Config struct {
 	// are not exposed on the public port. Empty disables it.
 	MetricsAddr string
 	Tracing     Tracing
+	Admin       Admin
+}
+
+type Admin struct {
+	// Addr serves the admin panel on its own port, which should not be
+	// reachable from the internet. Empty disables the panel.
+	Addr         string
+	SecureCookie bool
 }
 
 type Tracing struct {
@@ -114,6 +122,10 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		},
 		AuthEnabled: p.bool("AUTH_ENABLED", env == "production"),
 		MetricsAddr: p.optional("METRICS_ADDR", ":9090"),
+		Admin: Admin{
+			Addr:         p.optional("ADMIN_ADDR", ":8081"),
+			SecureCookie: p.bool("ADMIN_SECURE_COOKIE", env == "production"),
+		},
 		Tracing: Tracing{
 			// On by default whenever an OTLP endpoint is configured.
 			Enabled:     p.bool("TRACING_ENABLED", p.string("OTEL_EXPORTER_OTLP_ENDPOINT", "") != "" || p.string("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "") != ""),

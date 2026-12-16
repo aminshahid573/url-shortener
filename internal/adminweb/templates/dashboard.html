@@ -1,0 +1,43 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Dashboard</h1>
+<div class="stats">
+  <div class="card stat"><span class="label">Links</span><strong>{{number .Overview.Links}}</strong><span class="muted">{{number .Overview.LinksLastDay}} in the last 24 hours</span></div>
+  <div class="card stat"><span class="label">Clicks today</span><strong>{{number .Overview.ClicksToday}}</strong><span class="muted">{{number .Overview.ClicksInRange}} in {{.Days}} days</span></div>
+  <div class="card stat"><span class="label">Active API keys</span><strong>{{number .Overview.ActiveKeys}}</strong><span class="muted"><a href="/keys">Manage keys</a></span></div>
+  <div class="card stat"><span class="label">Disabled links</span><strong>{{number .Overview.DisabledLinks}}</strong><span class="muted">taken down by an admin</span></div>
+</div>
+
+<section class="card">
+  <h2>Clicks, last {{.Days}} days</h2>
+  {{chart .Overview.Daily}}
+</section>
+
+<div class="columns">
+  <section class="card">
+    <h2>Top links this week</h2>
+    {{if .Overview.TopLinks}}
+    <table>
+      <thead><tr><th>Code</th><th>Destination</th><th class="num">Clicks</th></tr></thead>
+      <tbody>
+      {{range .Overview.TopLinks}}
+        <tr><td><a href="/links/{{.Code}}">{{.Code}}</a></td><td class="url" title="{{.URL}}">{{truncate .URL 48}}</td><td class="num">{{number .Clicks}}</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{else}}<p class="muted">No clicks yet this week.</p>{{end}}
+  </section>
+
+  <section class="card">
+    <h2>System</h2>
+    <ul class="checks">
+    {{range .Checks}}
+      <li><span class="dot {{if .OK}}ok{{else}}bad{{end}}"></span>{{.Name}} <span class="muted">{{if .OK}}reachable{{else}}unreachable{{end}}</span></li>
+    {{else}}
+      <li class="muted">No dependencies configured.</li>
+    {{end}}
+    </ul>
+  </section>
+</div>
+{{end}}
+{{end}}
